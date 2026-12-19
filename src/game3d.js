@@ -806,12 +806,13 @@ class NightmareClimb3D {
         queue.push(node);
       };
 
-      // Standard orthogonal moves: same height (dy=0), climb up 1 (dy=+1), step down 1 (dy=-1)
+      // Standard orthogonal moves: same height (dy=0), climb up 1 (dy=+1 if headroom above cur is clear!), step down 1 (dy=-1)
+      const hasHeadroom = !this._blockAt(cur.x, cur.y + 2, cur.z);
       for (const [dx, dz] of dirs) {
         const nx = cur.x + dx;
         const nz = cur.z + dz;
         tryNeighbor(nx, cur.y, nz);
-        tryNeighbor(nx, cur.y + 1, nz);
+        if (hasHeadroom) tryNeighbor(nx, cur.y + 1, nz);
         tryNeighbor(nx, cur.y - 1, nz);
       }
 
