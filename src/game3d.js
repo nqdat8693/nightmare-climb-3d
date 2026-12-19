@@ -816,9 +816,8 @@ class NightmareClimb3D {
         tryNeighbor(nx, cur.y - 1, nz);
       }
 
-      // Spring block boost: can launch +2 rows straight up or onto adjacent +2 ledge (if clear overhead!)
+      // Spring block boost: only lands on a ledge +2 rows up that is NOT directly above it and within 1 column (|dx|+|dz| === 1)
       if (curBlk.type === "spring" && hasHeadroom && !this._blockAt(cur.x, cur.y + 3, cur.z)) {
-        tryNeighbor(cur.x, cur.y + 2, cur.z);
         for (const [dx, dz] of dirs) {
           tryNeighbor(cur.x + dx, cur.y + 2, cur.z + dz);
         }
