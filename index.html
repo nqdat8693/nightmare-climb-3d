@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Nightmare Climb 3D — Catherine Mobile (10 Levels)</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="phone-shell">
+    <!-- TOP MOBILE HUD -->
+    <header class="hud-top">
+      <div class="hud-row">
+        <button id="btn-stages" class="mini-btn" title="Chọn Màn (1-10)">☰</button>
+        <div class="stage-pill">
+          <div class="stage-code">3D STAGE <span id="hud-stage">1-1</span></div>
+          <div id="hud-stage-name" class="stage-name">Đêm Ác Mộng Đầu Tiên</div>
+        </div>
+        <div class="hud-right-btns">
+          <button id="btn-undo" class="mini-btn undo-btn" title="Hoàn tác (Z)">↩️</button>
+          <button id="btn-restart" class="mini-btn" title="Chơi lại (R)">🔄</button>
+          <button id="btn-mute" class="mini-btn" title="Âm thanh">🔊</button>
+        </div>
+      </div>
+
+      <div class="hud-meters">
+        <div class="meter-chip">
+          <span>ĐỘ CAO</span>
+          <strong id="hud-height">0 / 6</strong>
+        </div>
+        <div class="meter-chip">
+          <span>CHẠM</span>
+          <strong id="hud-taps">0</strong>
+        </div>
+        <div class="meter-chip gold">
+          <span>ĐIỂM</span>
+          <strong id="hud-score">0</strong>
+        </div>
+      </div>
+
+      <div class="collapse-bar-wrap" id="collapse-wrap">
+        <div id="collapse-fill" class="collapse-fill"></div>
+        <span id="collapse-label" class="collapse-label">🌙 TẦNG HƯỚNG DẪN — AN TOÀN</span>
+      </div>
+    </header>
+
+    <!-- FULLSCREEN 3D WEBGL VIEWPORT -->
+    <main class="stage-viewport" id="viewport-3d">
+      <div id="floating-msg" class="floating-msg hidden"></div>
+    </main>
+
+    <!-- MINIMAL BOTTOM INSTRUCTION PILL (ZERO D-PAD!) -->
+    <footer class="bottom-tip-bar">
+      <span id="tip-bar">👆 Chạm trực tiếp vào khối đá 3D để kéo bậc thang — nhân vật tự tìm đường leo lên!</span>
+    </footer>
+
+    <!-- STAGE SELECT MODAL -->
+    <div id="modal-stages" class="overlay hidden">
+      <div class="sheet">
+        <div class="sheet-badge">NIGHTMARE CLIMB 3D • 10 LEVELS</div>
+        <h2>CHỌN TẦNG ÁC MỘNG</h2>
+        <div id="stage-list" class="stage-list"></div>
+        <button id="btn-close-stages" class="btn-secondary">ĐÓNG</button>
+      </div>
+    </div>
+
+    <!-- VICTORY / GAMEOVER MODAL -->
+    <div id="modal-result" class="overlay hidden">
+      <div class="sheet">
+        <div id="res-badge" class="sheet-badge">ĐÃ LÊN ĐỈNH THÁP!</div>
+        <h2 id="res-title">🔔 CHUÔNG BÌNH MINH!</h2>
+        <div id="res-prize" class="prize-medal">🏆 GOLD PRIZE</div>
+        <p id="res-desc" class="sheet-sub">Bạn đã vượt qua cơn ác mộng!</p>
+        <div class="sheet-stats">
+          <div><span>Điểm</span><strong id="res-score">0</strong></div>
+          <div><span>Số lần chạm</span><strong id="res-steps">0</strong></div>
+          <div><span>Tầng</span><strong id="res-stage">1-1</strong></div>
+        </div>
+        <div class="sheet-actions">
+          <button id="btn-next-stage" class="btn-primary">TẦNG TIẾP THEO ▶</button>
+          <button id="btn-retry-stage" class="btn-secondary">CHƠI LẠI TẦNG NÀY</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/game3d.js"></script>
+</body>
+</html>

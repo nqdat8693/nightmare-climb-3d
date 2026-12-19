@@ -1,0 +1,1218 @@
+// Nightmare Climb 3D — True 3D Three.js Tap-Only Catherine Mobile Game
+import * as THREE from "three";
+import { STAGES_3D, createStage3D } from "./levels3d.js";
+import { sound } from "./audio.js";
+
+const STORAGE_PRIZES = "nightmare_climb_3d_prizes_v1";
+
+// Procedural crisp canvas textures for 3D cubes
+function makeBlockTexture(type) {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+
+  const styles = {
+    normal:   { bg: "#94a3b8", edge: "#475569", accent: "#cbd5e1" },
+    heavy:    { bg: "#b45309", edge: "#78350f", accent: "#fbbf24" },
+    cracked:  { bg: "#cbd5e1", edge: "#64748b", accent: "#1e293b" },
+    ice:      { bg: "#38bdf8", edge: "#0284c7", accent: "#e0f2fe" },
+    obsidian: { bg: "#3b0764", edge: "#1e1b4b", accent: "#a855f7" },
+    spring:   { bg: "#16a34a", edge: "#14532d", accent: "#86efac" },
+    trap:     { bg: "#dc2626", edge: "#7f1d1d", accent: "#fecaca" },
+    bomb:     { bg: "#ea580c", edge: "#7c2d12", accent: "#fef08a" },
+    goal:     { bg: "#eab308", edge: "#a16207", accent: "#fef9c3" }
+  };
+  const s = styles[type] || styles.normal;
+
+  ctx.fillStyle = s.bg;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Beveled stone border
+  ctx.strokeStyle = s.edge;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 118, 118);
+
+  ctx.strokeStyle = s.accent;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(14, 14, 100, 100);
+
+  // Type-specific carved motif
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (type === "normal") {
+    ctx.strokeStyle = "rgba(15,23,42,0.22)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(14, 64); ctx.lineTo(114, 64);
+    ctx.moveTo(64, 14); ctx.lineTo(64, 64);
+    ctx.stroke();
+  } else if (type === "heavy") {
+    ctx.fillStyle = "#fde68a";
+    [[26,26],[102,26],[26,102],[102,102]].forEach(([x,y]) => {
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.font = "900 36px sans-serif";
+    ctx.fillText("2x", 64, 66);
+  } else if (type === "cracked") {
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(24, 24); ctx.lineTo(62, 60); ctx.lineTo(44, 104);
+    ctx.moveTo(62, 60); ctx.lineTo(104, 82);
+    ctx.stroke();
+  } else if (type === "ice") {
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(26, 46); ctx.lineTo(54, 24);
+    ctx.moveTo(42, 92); ctx.lineTo(98, 36);
+    ctx.stroke();
+  } else if (type === "obsidian") {
+    ctx.fillStyle = "#c084fc";
+    ctx.font = "900 44px sans-serif";
+    ctx.fillText("🔒", 64, 68);
+  } else if (type === "spring") {
+    ctx.fillStyle = "#dcfce7";
+    ctx.font = "900 48px sans-serif";
+    ctx.fillText("▲", 64, 66);
+  } else if (type === "trap") {
+    ctx.fillStyle = "#fef2f2";
+    ctx.font = "900 42px sans-serif";
+    ctx.fillText("🗡️", 64, 68);
+  } else if (type === "bomb") {
+    ctx.fillStyle = "#fef08a";
+    ctx.font = "900 44px sans-serif";
+    ctx.fillText("💣", 64, 68);
+  } else if (type === "goal") {
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "900 48px sans-serif";
+    ctx.fillText("🔔", 64, 68);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+class NightmareClimb3D {
+  constructor() {
+    this.container = document.getElementById("viewport-3d");
+    this.ui = {
+      stage: document.getElementById("hud-stage"),
+      stageName: document.getElementById("hud-stage-name"),
+      height: document.getElementById("hud-height"),
+      taps: document.getElementById("hud-taps"),
+      score: document.getElementById("hud-score"),
+      collapseWrap: document.getElementById("collapse-wrap"),
+      collapseFill: document.getElementById("collapse-fill"),
+      collapseLabel: document.getElementById("collapse-label"),
+      tipBar: document.getElementById("tip-bar"),
+      floatingMsg: document.getElementById("floating-msg"),
+      modalStages: document.getElementById("modal-stages"),
+      stageList: document.getElementById("stage-list"),
+      modalResult: document.getElementById("modal-result"),
+      resBadge: document.getElementById("res-badge"),
+      resTitle: document.getElementById("res-title"),
+      resPrize: document.getElementById("res-prize"),
+      resDesc: document.getElementById("res-desc"),
+      resScore: document.getElementById("res-score"),
+      resSteps: document.getElementById("res-steps"),
+      resStage: document.getElementById("res-stage"),
+      btnNextStage: document.getElementById("btn-next-stage"),
+      btnRetryStage: document.getElementById("btn-retry-stage"),
+      btnStages: document.getElementById("btn-stages"),
+      btnCloseStages: document.getElementById("btn-close-stages"),
+      btnUndo: document.getElementById("btn-undo"),
+      btnRestart: document.getElementById("btn-restart"),
+      btnMute: document.getElementById("btn-mute")
+    };
+
+    this.prizes = JSON.parse(localStorage.getItem(STORAGE_PRIZES) || "{}");
+    this.materials = {};
+    ["normal","heavy","cracked","ice","obsidian","spring","trap","bomb","goal"].forEach(t => {
+      this.materials[t] = new THREE.MeshStandardMaterial({
+        map: makeBlockTexture(t),
+        roughness: t === "ice" ? 0.18 : t === "goal" ? 0.25 : 0.65,
+        metalness: t === "goal" || t === "heavy" ? 0.35 : 0.08,
+        transparent: t === "ice",
+        opacity: t === "ice" ? 0.88 : 1
+      });
+    });
+    this.dangerMat = new THREE.MeshStandardMaterial({
+      color: 0xe11d48,
+      emissive: 0x881337,
+      roughness: 0.5
+    });
+
+    this._initThree();
+    this._bindEvents();
+
+    this.state = {
+      stageIdx: 0,
+      def: STAGES_3D[0],
+      cols: 5,
+      height: 5,
+      maxDepth: 4,
+      grid: [],
+      blocks: [],
+      player: null,
+      pathQueue: [],
+      hopProgress: 1,
+      hopFrom: null,
+      hopTo: null,
+      collapsedRows: 0,
+      collapseTimer: 0,
+      taps: 0,
+      score: 0,
+      undoStack: [],
+      status: "playing",
+      fallVel: 0,
+      fallDirZ: 1,
+      time: 0,
+      camYaw: 0.36,
+      camTargetY: 1.5,
+      msgTimer: 0
+    };
+
+    this.meshById = new Map();
+    this.coinById = new Map();
+    this.goalDoor = null; // 3D Gothic Cathedral Door at the summit!
+    this.pointer = { down: false, startX: 0, startY: 0, x: 0, y: 0, dragged: false, downBlockId: null };
+
+    this.loadStage(0);
+    this._lastTs = performance.now();
+    requestAnimationFrame(ts => this._loop(ts));
+  }
+
+  _initThree() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x140621);
+    this.scene.fog = new THREE.FogExp2(0x140621, 0.042);
+
+    const w = this.container.clientWidth || 380;
+    const h = this.container.clientHeight || 600;
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 100);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.appendChild(this.renderer.domElement);
+
+    // Dramatic gothic Catherine lighting
+    const hemi = new THREE.HemisphereLight(0xfef08a, 0x3b0764, 0.9);
+    this.scene.add(hemi);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.35);
+    dirLight.position.set(6, 12, 10);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    this.scene.add(dirLight);
+
+    const rimLight = new THREE.PointLight(0xf43f5e, 1.4, 24);
+    rimLight.position.set(-5, 2, 5);
+    this.scene.add(rimLight);
+
+    // Nightmare floating moon in background
+    const moon = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 24, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    moon.position.set(5.5, 9, -12);
+    this.scene.add(moon);
+
+    this.towerGroup = new THREE.Group();
+    this.scene.add(this.towerGroup);
+
+    this.pathGroup = new THREE.Group();
+    this.scene.add(this.pathGroup);
+
+    this.climberMesh = this._buildClimberMesh();
+    this.scene.add(this.climberMesh);
+
+    this.raycaster = new THREE.Raycaster();
+    this.boxGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+    this.coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 16);
+    this.coinMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, metalness: 0.7, roughness: 0.2 });
+  }
+
+  _buildClimberMesh() {
+    const g = new THREE.Group();
+
+    // Polka-red boxer shorts
+    const shorts = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.22, 0.3),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.6 })
+    );
+    shorts.position.y = 0.22;
+    shorts.castShadow = true;
+    g.add(shorts);
+
+    // White shirt torso
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 0.34, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 })
+    );
+    torso.position.y = 0.48;
+    torso.castShadow = true;
+    g.add(torso);
+
+    // White pillow under arm
+    const pillow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.34, 0.26),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.7 })
+    );
+    pillow.position.set(-0.26, 0.46, 0.05);
+    pillow.rotation.z = 0.2;
+    g.add(pillow);
+
+    // Head
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.21, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfed7aa, roughness: 0.5 })
+    );
+    head.position.y = 0.82;
+    head.castShadow = true;
+    g.add(head);
+
+    // Golden Ram Horns (Catherine iconic motif!)
+    const hornMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.4, roughness: 0.3 });
+    const hornGeo = new THREE.TorusGeometry(0.11, 0.038, 10, 18, Math.PI * 1.45);
+    const leftHorn = new THREE.Mesh(hornGeo, hornMat);
+    leftHorn.position.set(-0.2, 0.88, 0);
+    leftHorn.rotation.y = Math.PI / 2;
+    g.add(leftHorn);
+
+    const rightHorn = new THREE.Mesh(hornGeo, hornMat);
+    rightHorn.position.set(0.2, 0.88, 0);
+    rightHorn.rotation.y = -Math.PI / 2;
+    g.add(rightHorn);
+
+    return g;
+  }
+
+  _bindEvents() {
+    window.addEventListener("resize", () => this._resize());
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener("pointerdown", e => {
+      sound.init();
+      this.pointer.down = true;
+      this.pointer.startX = e.clientX;
+      this.pointer.startY = e.clientY;
+      this.pointer.x = e.clientX;
+      this.pointer.y = e.clientY;
+      this.pointer.dragged = false;
+      this.pointer.downBlockId = this._raycastBlockId(e.clientX, e.clientY);
+    });
+
+    dom.addEventListener("pointermove", e => {
+      if (!this.pointer.down) return;
+      const dx = e.clientX - this.pointer.x;
+      const totalDx = e.clientX - this.pointer.startX;
+      if (this.pointer.downBlockId === null) {
+        // Dragging on empty sky orbits the 3D camera gently
+        if (Math.abs(totalDx) > 10) {
+          this.pointer.dragged = true;
+          this.state.camYaw = Math.max(-0.65, Math.min(0.85, this.state.camYaw - dx * 0.006));
+        }
+      } else if (Math.abs(totalDx) >= 24) {
+        this.pointer.dragged = true;
+      }
+      this.pointer.x = e.clientX;
+    });
+
+    dom.addEventListener("pointerup", e => {
+      if (!this.pointer.down) return;
+      this.pointer.down = false;
+      if (this.state.status !== "playing") return;
+      const totalDx = e.clientX - this.pointer.startX;
+      if (this.pointer.downBlockId !== null && Math.abs(totalDx) >= 24) {
+        // Swipe Left/Right directly on a 3D block -> slide horizontally (X axis)!
+        this._handleSlideSideways(this.pointer.downBlockId, totalDx > 0 ? 1 : -1);
+      } else if (!this.pointer.dragged) {
+        // Clean Tap -> pull forward / push back (Z axis)
+        this._handleTap3D(e.clientX, e.clientY);
+      }
+      this.pointer.downBlockId = null;
+    });
+
+    window.addEventListener("keydown", e => {
+      if (e.code === "KeyZ") { sound.init(); this._undo(); }
+      else if (e.code === "KeyR") { sound.init(); this.loadStage(this.state.stageIdx); }
+    });
+
+    this.ui.btnUndo.addEventListener("click", () => { sound.init(); this._undo(); });
+    this.ui.btnRestart.addEventListener("click", () => { sound.init(); this.loadStage(this.state.stageIdx); });
+    this.ui.btnMute.addEventListener("click", () => {
+      sound.setMuted(!sound.muted);
+      this.ui.btnMute.textContent = sound.muted ? "🔇" : "🔊";
+    });
+    this.ui.btnStages.addEventListener("click", () => this._openStagesModal());
+    this.ui.btnCloseStages.addEventListener("click", () => this.ui.modalStages.classList.add("hidden"));
+    this.ui.btnNextStage.addEventListener("click", () => {
+      const next = this.state.stageIdx + 1 < STAGES_3D.length ? this.state.stageIdx + 1 : 0;
+      this.loadStage(next);
+    });
+    this.ui.btnRetryStage.addEventListener("click", () => this.loadStage(this.state.stageIdx));
+  }
+
+  _resize() {
+    const w = this.container.clientWidth || 380;
+    const h = this.container.clientHeight || 600;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  loadStage(idx) {
+    const inst = createStage3D(idx);
+    const s = this.state;
+    s.stageIdx = inst.index;
+    s.def = inst.def;
+    s.cols = inst.cols;
+    s.height = inst.height;
+    s.maxDepth = inst.maxDepth;
+    s.grid = inst.grid;
+    s.blocks = inst.blocks;
+    s.player = inst.player;
+    s.pathQueue = [];
+    s.hopProgress = 1;
+    s.hopFrom = null;
+    s.hopTo = null;
+    s.collapsedRows = 0;
+    s.collapseTimer = inst.def.collapseSec;
+    s.taps = 0;
+    s.score = 0;
+    s.undoStack = [];
+    s.status = "playing";
+    s.fallVel = 0;
+    s.camTargetY = 1.6;
+
+    this._rebuildMeshes();
+
+    this.ui.stage.textContent = inst.def.code;
+    this.ui.stageName.textContent = inst.def.name;
+    this.ui.tipBar.textContent = inst.def.tip;
+    this.ui.collapseWrap.style.opacity = inst.def.collapseSec > 0 ? "1" : "0.38";
+    this.ui.modalStages.classList.add("hidden");
+    this.ui.modalResult.classList.add("hidden");
+
+    this._recomputeAutoPath();
+    this._updateHud();
+  }
+
+  _buildGoalDoorMesh() {
+    const g = new THREE.Group();
+
+    const archMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.45, roughness: 0.35 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5, metalness: 0.2 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.9 });
+
+    // Stone & Gold Doorframe Pillars
+    const pillarGeo = new THREE.BoxGeometry(0.16, 1.35, 0.24);
+    const leftPillar = new THREE.Mesh(pillarGeo, stoneMat);
+    leftPillar.position.set(-0.42, 0.68, 0);
+    g.add(leftPillar);
+
+    const rightPillar = new THREE.Mesh(pillarGeo, stoneMat);
+    rightPillar.position.set(0.42, 0.68, 0);
+    g.add(rightPillar);
+
+    // Golden Arch Header
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.09, 10, 20, Math.PI), archMat);
+    arch.position.set(0, 1.32, 0);
+    g.add(arch);
+
+    // Glowing golden interior light (revealed when doors swing open!)
+    const portalGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 1.34), glowMat);
+    portalGlow.position.set(0, 0.68, -0.06);
+    g.add(portalGlow);
+
+    // Left hinged door leaf
+    const leftPivot = new THREE.Group();
+    leftPivot.position.set(-0.34, 0.66, 0.06);
+    const leafGeo = new THREE.BoxGeometry(0.34, 1.28, 0.07);
+    const leftLeaf = new THREE.Mesh(leafGeo, doorMat);
+    leftLeaf.position.set(0.17, 0, 0);
+    leftPivot.add(leftLeaf);
+    const knobGeo = new THREE.SphereGeometry(0.045, 10, 10);
+    const leftKnob = new THREE.Mesh(knobGeo, archMat);
+    leftKnob.position.set(0.28, 0, 0.05);
+    leftPivot.add(leftKnob);
+    g.add(leftPivot);
+
+    // Right hinged door leaf
+    const rightPivot = new THREE.Group();
+    rightPivot.position.set(0.34, 0.66, 0.06);
+    const rightLeaf = new THREE.Mesh(leafGeo, doorMat);
+    rightLeaf.position.set(-0.17, 0, 0);
+    rightPivot.add(rightLeaf);
+    const rightKnob = new THREE.Mesh(knobGeo, archMat);
+    rightKnob.position.set(-0.28, 0, 0.05);
+    rightPivot.add(rightKnob);
+    g.add(rightPivot);
+
+    // Warm golden doorway point light
+    const doorLight = new THREE.PointLight(0xfef08a, 1.8, 5);
+    doorLight.position.set(0, 0.9, 0.45);
+    g.add(doorLight);
+
+    g.userData = { leftPivot, rightPivot, openAmount: 0, opening: false };
+    return g;
+  }
+
+  _rebuildMeshes() {
+    while (this.towerGroup.children.length) {
+      this.towerGroup.remove(this.towerGroup.children[0]);
+    }
+    this.meshById.clear();
+    this.coinById.clear();
+    this.goalDoor = null;
+
+    for (const blk of this.state.blocks) {
+      const mat = this.materials[blk.type] || this.materials.normal;
+      const mesh = new THREE.Mesh(this.boxGeo, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.blockId = blk.id;
+      const pos = this._gridToWorld(blk.vx, blk.vy, blk.vz);
+      mesh.position.copy(pos);
+      this.towerGroup.add(mesh);
+      this.meshById.set(blk.id, mesh);
+
+      if (blk.type === "goal") {
+        const door = this._buildGoalDoorMesh();
+        door.position.set(pos.x, pos.y + 0.48, pos.z - 0.15);
+        this.towerGroup.add(door);
+        this.goalDoor = door;
+      }
+
+      if (blk.hasCoin) {
+        const coin = new THREE.Mesh(this.coinGeo, this.coinMat);
+        coin.rotation.x = Math.PI / 2;
+        coin.position.set(pos.x, pos.y + 0.9, pos.z);
+        this.towerGroup.add(coin);
+        this.coinById.set(blk.id, coin);
+      }
+    }
+  }
+
+  _gridToWorld(gx, gy, gz) {
+    const cx = (this.state.cols - 1) / 2;
+    return new THREE.Vector3(gx - cx, gy, gz);
+  }
+
+  _showMsg(text) {
+    this.ui.floatingMsg.textContent = text;
+    this.ui.floatingMsg.classList.remove("hidden");
+    this.state.msgTimer = 1.6;
+  }
+
+  _saveUndo() {
+    const s = this.state;
+    s.undoStack.push({
+      blocks: s.blocks.map(b => ({ ...b })),
+      player: { ...s.player },
+      taps: s.taps,
+      score: s.score
+    });
+    if (s.undoStack.length > 35) s.undoStack.shift();
+  }
+
+  _undo() {
+    const s = this.state;
+    if (s.undoStack.length === 0) return;
+    const snap = s.undoStack.pop();
+    s.blocks = snap.blocks.map(b => ({ ...b, vx: b.x, vy: b.y, vz: b.z }));
+    s.grid = Array.from({ length: s.height }, () =>
+      Array.from({ length: s.cols }, () => Array(s.maxDepth).fill(null))
+    );
+    for (const b of s.blocks) {
+      if (b.y >= s.collapsedRows && b.y < s.height) s.grid[b.y][b.x][b.z] = b;
+    }
+    s.player = { ...snap.player, vx: snap.player.x, vy: snap.player.y, vz: snap.player.z };
+    s.taps = snap.taps;
+    s.score = snap.score;
+    s.pathQueue = [];
+    s.hopProgress = 1;
+    s.status = "playing";
+    this.ui.modalResult.classList.add("hidden");
+    this._rebuildMeshes();
+    this._recomputeAutoPath();
+    this._updateHud();
+    sound.playUndo();
+    this._showMsg("↩️ Đã hoàn tác 1 bước!");
+  }
+
+  _raycastBlockId(clientX, clientY) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects([...this.meshById.values()], false);
+    return hits.length ? hits[0].object.userData.blockId : null;
+  }
+
+  // SWIPE LEFT/RIGHT DIRECTLY ON A 3D BLOCK -> SLIDE HORIZONTALLY (X AXIS)!
+  _handleSlideSideways(blockId, dirX) {
+    const blk = this.state.blocks.find(b => b.id === blockId);
+    if (!blk) return;
+    const s = this.state;
+    const p = s.player;
+
+    if (blk.type === "obsidian" || blk.type === "goal") {
+      sound.playBlocked();
+      this._showMsg(blk.type === "goal" ? "🚪 Cánh cửa cố định!" : "🔒 Khối Hắc Diện cố định!");
+      return;
+    }
+    if (blk.x === p.x && blk.y === p.y && blk.z === p.z) {
+      sound.playBlocked();
+      this._showMsg("🐑 Nhân vật đang đứng trên khối này!");
+      return;
+    }
+
+    const nx1 = blk.x + dirX;
+    if (nx1 < 0 || nx1 >= s.cols || s.grid[blk.y][nx1][blk.z]) {
+      sound.playBlocked();
+      this._showMsg("Bị chặn bên cạnh!");
+      return;
+    }
+
+    this._saveUndo();
+
+    if (blk.type === "heavy" && blk.heavyTaps < 1) {
+      blk.heavyTaps++;
+      blk.shake = 0.28;
+      sound.playHeavyTug();
+      this._showMsg("🪨 Đá nặng: vuốt thêm 1 lần nữa!");
+      return;
+    }
+    blk.heavyTaps = 0;
+
+    if (blk.type === "bomb" && blk.bombTimer <= 0) {
+      blk.bombTimer = 1.6;
+      this._showMsg("💣 Bom kích hoạt (1.6s)!");
+    }
+
+    const oldX = blk.x;
+    s.grid[blk.y][blk.x][blk.z] = null;
+    let nx = nx1;
+    if (blk.type === "ice" && nx + dirX >= 0 && nx + dirX < s.cols && !s.grid[blk.y][nx + dirX][blk.z]) {
+      nx += dirX;
+      sound.playIce();
+    } else {
+      sound.playPush();
+    }
+    blk.x = nx;
+    s.grid[blk.y][blk.x][blk.z] = blk;
+    s.taps++;
+    s.score += 20;
+
+    // Knock climber off if standing in the swept horizontal path!
+    const minX = Math.min(oldX, blk.x);
+    const maxX = Math.max(oldX, blk.x);
+    if (blk.y === p.y + 1 && blk.z === p.z && p.x >= minX && p.x <= maxX) {
+      s.fallVel = 1.5;
+      s.fallDirZ = 1;
+      s.pathQueue = [];
+      this._renderPathMarkers([]);
+      this._triggerDeath("Nhân vật bị khối đá trượt ngang hất rơi xuống vực!");
+      this._updateHud();
+      return;
+    }
+
+    this._applyEdgeGravity3D();
+    this._recomputeAutoPath();
+    this._updateHud();
+  }
+
+  // TAP A 3D BLOCK TO PULL IT OUT INTO A STAIRCASE (Z AXIS)!
+  _handleTap3D(clientX, clientY) {
+    const blockId = this._raycastBlockId(clientX, clientY);
+    if (blockId === null) return;
+    const blk = this.state.blocks.find(b => b.id === blockId);
+    if (!blk) return;
+
+    const s = this.state;
+    const p = s.player;
+
+    if (blk.type === "obsidian" || blk.type === "goal") {
+      sound.playBlocked();
+      this._showMsg(blk.type === "goal" ? "🚪 Kéo bậc thang để nhân vật bước qua Cánh Cửa Đỉnh Tháp!" : "🔒 Khối Hắc Diện cố định!");
+      return;
+    }
+
+    // Prevent pulling the block the climber is standing on
+    if (blk.x === p.x && blk.y === p.y && blk.z === p.z) {
+      sound.playBlocked();
+      this._showMsg("🐑 Nhân vật đang đứng trên khối này!");
+      return;
+    }
+
+    this._saveUndo();
+
+    // Heavy block requires 2 taps!
+    if (blk.type === "heavy" && blk.heavyTaps < 1) {
+      blk.heavyTaps++;
+      blk.shake = 0.28;
+      sound.playHeavyTug();
+      this._showMsg("🪨 Đá nặng: chạm thêm 1 lần nữa!");
+      return;
+    }
+    blk.heavyTaps = 0;
+
+    // Bomb block arms when tapped too!
+    if (blk.type === "bomb" && blk.bombTimer <= 0) {
+      blk.bombTimer = 1.6;
+      this._showMsg("💣 Bom kích hoạt (1.6s)!");
+    }
+
+    // Pull forward (z + 1) if open, else push back (z - 1) if open
+    const canPull = blk.z + 1 < s.maxDepth && !s.grid[blk.y][blk.x][blk.z + 1];
+    const canPush = blk.z - 1 >= 0 && !s.grid[blk.y][blk.x][blk.z - 1];
+
+    if (!canPull && !canPush) {
+      sound.playBlocked();
+      this._showMsg("Khối này đang bị kẹt!");
+      return;
+    }
+
+    const oldZ = blk.z;
+    s.grid[blk.y][blk.x][blk.z] = null;
+    if (canPull) {
+      let nz = blk.z + 1;
+      // Ice slides 2 steps forward if open!
+      if (blk.type === "ice" && nz + 1 < s.maxDepth && !s.grid[blk.y][blk.x][nz + 1]) {
+        nz++;
+        sound.playIce();
+      } else {
+        sound.playPush();
+      }
+      blk.z = nz;
+    } else {
+      blk.z = blk.z - 1;
+      sound.playPush();
+    }
+
+    s.grid[blk.y][blk.x][blk.z] = blk;
+    s.taps++;
+    s.score += 20;
+
+    // Check if the sliding block hit or swept through the climber's body space (p.x, p.y + 1, p.z)!
+    const minZ = Math.min(oldZ, blk.z);
+    const maxZ = Math.max(oldZ, blk.z);
+    if (blk.x === p.x && blk.y === p.y + 1 && p.z >= minZ && p.z <= maxZ) {
+      s.fallVel = 1.5;
+      s.fallDirZ = canPull ? 1 : -1;
+      s.pathQueue = [];
+      this._renderPathMarkers([]);
+      this._triggerDeath("Nhân vật đứng chắn trước khối đá và bị đẩy rơi xuống vực!");
+      this._updateHud();
+      return;
+    }
+
+    this._applyEdgeGravity3D();
+    this._recomputeAutoPath();
+    this._updateHud();
+  }
+
+  _blockAt(x, y, z) {
+    const s = this.state;
+    if (x < 0 || x >= s.cols || y < s.collapsedRows || y >= s.height || z < 0 || z >= s.maxDepth) return null;
+    return s.grid[y][x][z];
+  }
+
+  _isStandable(x, y, z) {
+    const b = this._blockAt(x, y, z);
+    if (!b) return false;
+    // Empty air above (x, y + 1, z)
+    return !this._blockAt(x, y + 1, z);
+  }
+
+  // Catherine's TRUE 3D Edge-Contact Rule:
+  // A block stays suspended if it shares a FACE (dist=1) OR an EDGE (dist=2 along 2 axes)
+  // with any other block — e.g. pulling (x,y,0) -> (x,y,1) still shares an edge with (x±1,y,0) and (x,y±1,0)!
+  _hasEdgeSupport3D(b) {
+    const { x, y, z } = b;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+          if (manhattan === 0 || manhattan > 2) continue; // 1 = shared face, 2 = shared 3D edge
+          if (this._blockAt(x + dx, y + dy, z + dz)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  _applyEdgeGravity3D() {
+    const s = this.state;
+    let moved = true;
+    let guard = 0;
+    while (moved && guard < 10) {
+      moved = false;
+      guard++;
+      for (const b of s.blocks) {
+        if (b.y <= s.collapsedRows || b.type === "obsidian" || b.type === "goal") continue;
+        if (!this._hasEdgeSupport3D(b)) {
+          s.grid[b.y][b.x][b.z] = null;
+          b.y--;
+          if (b.y >= s.collapsedRows) s.grid[b.y][b.x][b.z] = b;
+          if (s.status === "playing" && s.player && b.x === s.player.x && b.y === s.player.y + 1 && b.z === s.player.z) {
+            s.fallVel = 0;
+            s.fallDirZ = 1;
+            s.pathQueue = [];
+            this._renderPathMarkers([]);
+            this._triggerDeath("Nhân vật bị khối đá rơi đè xuống vực!");
+          }
+          moved = true;
+        }
+      }
+    }
+  }
+
+  // AUTOMATIC 3D BFS PATHFINDING: Climber finds shortest path to Goal (if reachable) or HIGHEST reachable block!
+  _recomputeAutoPath() {
+    const s = this.state;
+    const p = s.player;
+    if (s.status !== "playing") return;
+
+    const startKey = `${p.x},${p.y},${p.z}`;
+    const queue = [{ x: p.x, y: p.y, z: p.z, dist: 0 }];
+    const parent = new Map([[startKey, null]]);
+    const nodes = new Map([[startKey, queue[0]]]);
+
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const curBlk = this._blockAt(cur.x, cur.y, cur.z);
+      if (!curBlk) continue;
+
+      const tryNeighbor = (nx, ny, nz) => {
+        if (!this._isStandable(nx, ny, nz)) return;
+        const key = `${nx},${ny},${nz}`;
+        if (parent.has(key)) return;
+        parent.set(key, `${cur.x},${cur.y},${cur.z}`);
+        const node = { x: nx, y: ny, z: nz, dist: cur.dist + 1 };
+        nodes.set(key, node);
+        queue.push(node);
+      };
+
+      // Standard orthogonal moves: same height (dy=0), climb up 1 (dy=+1), step down 1 (dy=-1)
+      for (const [dx, dz] of dirs) {
+        const nx = cur.x + dx;
+        const nz = cur.z + dz;
+        tryNeighbor(nx, cur.y, nz);
+        tryNeighbor(nx, cur.y + 1, nz);
+        tryNeighbor(nx, cur.y - 1, nz);
+      }
+
+      // Spring block boost: can launch +2 rows straight up or onto adjacent +2 ledge!
+      if (curBlk.type === "spring") {
+        tryNeighbor(cur.x, cur.y + 2, cur.z);
+        for (const [dx, dz] of dirs) {
+          tryNeighbor(cur.x + dx, cur.y + 2, cur.z + dz);
+        }
+      }
+    }
+
+    // Pick best destination: Goal > Highest Y > Coin > Closest
+    let bestKey = startKey;
+    let bestScore = -1e9;
+
+    for (const [key, node] of nodes.entries()) {
+      if (key === startKey) continue;
+      const b = this._blockAt(node.x, node.y, node.z);
+      if (!b) continue;
+      let sc = node.y * 1000 - node.dist * 2;
+      if (b.type === "goal") sc += 100000;
+      if (b.hasCoin) sc += 150;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestKey = key;
+      }
+    }
+
+    // Only walk if best destination is HIGHER than current y, OR is the Goal, OR has a coin on current/higher y
+    const bestNode = nodes.get(bestKey);
+    const bestBlk = bestNode ? this._blockAt(bestNode.x, bestNode.y, bestNode.z) : null;
+    if (!bestNode || !bestBlk || (bestNode.y <= p.y && bestBlk.type !== "goal" && !bestBlk.hasCoin)) {
+      s.pathQueue = [];
+      this._renderPathMarkers([]);
+      return;
+    }
+
+    // Reconstruct path
+    const path = [];
+    let k = bestKey;
+    while (k && k !== startKey) {
+      path.push(nodes.get(k));
+      k = parent.get(k);
+    }
+    path.reverse();
+    s.pathQueue = path;
+    this._renderPathMarkers(path);
+  }
+
+  _renderPathMarkers(path) {
+    while (this.pathGroup.children.length) {
+      this.pathGroup.remove(this.pathGroup.children[0]);
+    }
+    const dotGeo = new THREE.SphereGeometry(0.11, 10, 10);
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    for (const step of path) {
+      const m = new THREE.Mesh(dotGeo, dotMat);
+      const pos = this._gridToWorld(step.x, step.y, step.z);
+      m.position.set(pos.x, pos.y + 0.56, pos.z);
+      this.pathGroup.add(m);
+    }
+  }
+
+  _removeBlock(blk) {
+    const s = this.state;
+    if (s.grid[blk.y]?.[blk.x]?.[blk.z] === blk) {
+      s.grid[blk.y][blk.x][blk.z] = null;
+    }
+    s.blocks = s.blocks.filter(b => b.id !== blk.id);
+    const mesh = this.meshById.get(blk.id);
+    if (mesh) {
+      this.towerGroup.remove(mesh);
+      this.meshById.delete(blk.id);
+    }
+    const coin = this.coinById.get(blk.id);
+    if (coin) {
+      this.towerGroup.remove(coin);
+      this.coinById.delete(blk.id);
+    }
+  }
+
+  _onStepArrive(prevBlk, newBlk) {
+    const s = this.state;
+    const p = s.player;
+
+    // Cracked block breaks when climber hops OFF it!
+    if (prevBlk && prevBlk.type === "cracked") {
+      sound.playCrack();
+      this._removeBlock(prevBlk);
+      this._applyEdgeGravity3D();
+    }
+
+    if (!newBlk) return;
+
+    // Collect Gold Coin
+    if (newBlk.hasCoin) {
+      newBlk.hasCoin = false;
+      const coin = this.coinById.get(newBlk.id);
+      if (coin) {
+        this.towerGroup.remove(coin);
+        this.coinById.delete(newBlk.id);
+      }
+      s.score += 500;
+      sound.playCoin();
+      this._showMsg("💰 +500 ĐIỂM VÀNG!");
+    }
+
+    // Spring sound
+    if (newBlk.type === "spring") {
+      sound.playSpring();
+      this._showMsg("🚀 LÒ XO BẬT NHẢY!");
+    }
+
+    // Trap block arms
+    if (newBlk.type === "trap" && !newBlk.trapArmed) {
+      newBlk.trapArmed = true;
+      newBlk.trapTimer = 1.25;
+      this._showMsg("⚠️ BẪY GAI! Kéo bậc kế tiếp ngay!");
+    }
+
+    // Bomb block arms
+    if (newBlk.type === "bomb" && newBlk.bombTimer <= 0) {
+      newBlk.bombTimer = 1.6;
+      this._showMsg("💣 BOM ĐANG ĐẾM NGƯỢC!");
+    }
+
+    // Reached Golden Bell Goal!
+    if (newBlk.type === "goal") {
+      this._triggerWin();
+      return;
+    }
+
+    s.score += 100;
+    this._updateHud();
+  }
+
+  _triggerWin() {
+    const s = this.state;
+    s.status = "won";
+    s.score += 1000;
+    sound.playBell();
+    if (this.goalDoor) {
+      this.goalDoor.userData.opening = true;
+    }
+
+    const prize = s.taps <= s.def.goldTaps ? "GOLD" : s.taps <= s.def.goldTaps + 5 ? "SILVER" : "BRONZE";
+    const rank = { GOLD: 3, SILVER: 2, BRONZE: 1 };
+    if (!this.prizes[s.def.code] || rank[prize] > rank[this.prizes[s.def.code]]) {
+      this.prizes[s.def.code] = prize;
+      localStorage.setItem(STORAGE_PRIZES, JSON.stringify(this.prizes));
+    }
+
+    setTimeout(() => {
+      this.ui.resBadge.textContent = `HOÀN THÀNH 3D STAGE ${s.def.code}`;
+      this.ui.resTitle.textContent = s.stageIdx === STAGES_3D.length - 1 ? "👑 VƯỢT QUA CÁNH CỬA ÁC MỘNG!" : "🚪 CÁNH CỬA ĐÃ MỞ!";
+      this.ui.resPrize.textContent = prize === "GOLD" ? "🏆 GOLD PRIZE" : prize === "SILVER" ? "🥈 SILVER PRIZE" : "🥉 BRONZE PRIZE";
+      this.ui.resDesc.textContent = "Nhân vật đã mở cánh cửa đỉnh tháp an toàn!";
+      this.ui.resScore.textContent = String(s.score);
+      this.ui.resSteps.textContent = String(s.taps);
+      this.ui.resStage.textContent = s.def.code;
+      this.ui.btnNextStage.classList.remove("hidden");
+      this.ui.btnNextStage.textContent = s.stageIdx + 1 < STAGES_3D.length ? "TẦNG TIẾP THEO ▶" : "CHƠI LẠI TỪ 1-1";
+      this.ui.modalResult.classList.remove("hidden");
+    }, 820);
+  }
+
+  _triggerDeath(reason) {
+    const s = this.state;
+    if (s.status !== "playing") return;
+    s.status = "dead";
+    sound.playDeath();
+
+    setTimeout(() => {
+      this.ui.resBadge.textContent = `STAGE ${s.def.code} — THẤT BẠI`;
+      this.ui.resTitle.textContent = "💀 LOVE IS OVER";
+      this.ui.resPrize.textContent = "↩️ Bấm Hoàn Tác hoặc Chơi Lại";
+      this.ui.resDesc.textContent = reason;
+      this.ui.resScore.textContent = String(s.score);
+      this.ui.resSteps.textContent = String(s.taps);
+      this.ui.resStage.textContent = s.def.code;
+      this.ui.btnNextStage.classList.add("hidden");
+      this.ui.modalResult.classList.remove("hidden");
+    }, 320);
+  }
+
+  _openStagesModal() {
+    const list = this.ui.stageList;
+    list.innerHTML = "";
+    STAGES_3D.forEach((st, i) => {
+      const btn = document.createElement("button");
+      btn.className = "stage-item" + (i === this.state.stageIdx ? " active" : "");
+      const pr = this.prizes[st.code];
+      const badge = pr === "GOLD" ? "🏆" : pr === "SILVER" ? "🥈" : pr === "BRONZE" ? "🥉" : "—";
+      btn.innerHTML = `
+        <div>
+          <div class="si-title">Stage ${st.code}: ${st.name}</div>
+          <div class="si-sub">${st.collapseSec > 0 ? `Sụp đáy mỗi ${st.collapseSec}s` : "Hướng dẫn 3D — Không sụp đáy"}</div>
+        </div>
+        <div style="font-size:18px">${badge}</div>
+      `;
+      btn.addEventListener("click", () => this.loadStage(i));
+      list.appendChild(btn);
+    });
+    this.ui.modalStages.classList.remove("hidden");
+  }
+
+  _updateHud() {
+    const s = this.state;
+    this.ui.height.textContent = `${s.player ? s.player.y : 0} / ${s.height - 1}`;
+    this.ui.taps.textContent = String(s.taps);
+    this.ui.score.textContent = String(s.score);
+  }
+
+  _loop(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - this._lastTs) / 1000));
+    this._lastTs = ts;
+    this._update(dt);
+    this.renderer.render(this.scene, this.camera);
+    requestAnimationFrame(n => this._loop(n));
+  }
+
+  _update(dt) {
+    const s = this.state;
+    const p = s.player;
+    s.time += dt;
+
+    if (s.msgTimer > 0) {
+      s.msgTimer -= dt;
+      if (s.msgTimer <= 0) this.ui.floatingMsg.classList.add("hidden");
+    }
+
+    // Animate 3D blocks smoothly toward target grid positions
+    for (const blk of s.blocks) {
+      blk.vx += (blk.x - blk.vx) * Math.min(1, dt * 14);
+      blk.vy += (blk.y - blk.vy) * Math.min(1, dt * 14);
+      blk.vz += (blk.z - blk.vz) * Math.min(1, dt * 14);
+      if (blk.shake > 0) blk.shake = Math.max(0, blk.shake - dt);
+
+      const mesh = this.meshById.get(blk.id);
+      if (mesh) {
+        const isDanger = s.def.collapseSec > 0 && blk.y === s.collapsedRows && s.collapseTimer <= 2.5;
+        mesh.material = isDanger ? this.dangerMat : (this.materials[blk.type] || this.materials.normal);
+        const jitter = (isDanger || blk.shake > 0) ? Math.sin(s.time * 52 + blk.id) * 0.06 : 0;
+        const pos = this._gridToWorld(blk.vx, blk.vy, blk.vz);
+        mesh.position.set(pos.x + jitter, pos.y, pos.z);
+
+        const coin = this.coinById.get(blk.id);
+        if (coin) {
+          coin.position.set(pos.x, pos.y + 0.92 + Math.sin(s.time * 4 + blk.id) * 0.08, pos.z);
+          coin.rotation.z = s.time * 2.5;
+        }
+      }
+    }
+
+    // Automatic Climber Step-by-Step Parabolic Hopping!
+    if (s.status === "playing" && p) {
+      if (s.hopProgress < 1 && s.hopFrom && s.hopTo) {
+        s.hopProgress = Math.min(1, s.hopProgress + dt * 4.4);
+        const t = s.hopProgress;
+        p.vx = s.hopFrom.x + (s.hopTo.x - s.hopFrom.x) * t;
+        p.vz = s.hopFrom.z + (s.hopTo.z - s.hopFrom.z) * t;
+        const baseY = s.hopFrom.y + (s.hopTo.y - s.hopFrom.y) * t;
+        p.vy = baseY + Math.sin(t * Math.PI) * 0.48;
+
+        if (s.hopProgress >= 1) {
+          const prevBlk = this._blockAt(s.hopFrom.x, s.hopFrom.y, s.hopFrom.z);
+          p.x = s.hopTo.x;
+          p.y = s.hopTo.y;
+          p.z = s.hopTo.z;
+          p.vx = p.x; p.vy = p.y; p.vz = p.z;
+          const newBlk = this._blockAt(p.x, p.y, p.z);
+          this._onStepArrive(prevBlk, newBlk);
+        }
+      } else if (s.pathQueue.length > 0) {
+        const next = s.pathQueue.shift();
+        if (this._isStandable(next.x, next.y, next.z)) {
+          s.hopFrom = { x: p.x, y: p.y, z: p.z };
+          s.hopTo = { x: next.x, y: next.y, z: next.z };
+          s.hopProgress = 0;
+          p.facingAngle = Math.atan2(next.x - p.x, next.z - p.z);
+          sound.playStep(next.y + 1);
+          this._renderPathMarkers(s.pathQueue);
+        } else {
+          this._recomputeAutoPath();
+        }
+      }
+
+      // Active traps & bombs
+      for (const blk of [...s.blocks]) {
+        if (blk.trapArmed) {
+          blk.trapTimer -= dt;
+          if (blk.trapTimer <= 0) {
+            blk.trapArmed = false;
+            if (p.x === blk.x && p.y === blk.y && p.z === blk.z) {
+              this._triggerDeath("Nhân vật bị gai nhọn đâm trúng!");
+              return;
+            }
+          }
+        }
+        if (blk.bombTimer > 0) {
+          blk.bombTimer -= dt;
+          if (blk.bombTimer <= 0) {
+            sound.playBomb();
+            const bx = blk.x, by = blk.y, bz = blk.z;
+            for (const other of [...s.blocks]) {
+              const d = Math.abs(other.x - bx) + Math.abs(other.y - by) + Math.abs(other.z - bz);
+              if (d <= 1 && other.type !== "obsidian" && other.type !== "goal") {
+                this._removeBlock(other);
+              }
+            }
+            if (Math.abs(p.x - bx) + Math.abs(p.y - by) + Math.abs(p.z - bz) <= 1) {
+              this._triggerDeath("Khối bom phát nổ ngay dưới chân!");
+              return;
+            }
+            this._applyEdgeGravity3D();
+            this._recomputeAutoPath();
+          }
+        }
+      }
+
+      // Nightmare Collapse Timer
+      if (s.def.collapseSec > 0 && s.collapsedRows < s.height - 2) {
+        s.collapseTimer -= dt;
+        const pct = Math.max(0, Math.min(100, (1 - s.collapseTimer / s.def.collapseSec) * 100));
+        this.ui.collapseFill.style.width = `${pct}%`;
+        this.ui.collapseLabel.textContent = s.collapseTimer <= 2.5
+          ? `⚠️ TẦNG ĐÁY SẮP SỤP! (${s.collapseTimer.toFixed(1)}s)`
+          : `⚠️ ĐÁY THÁP SỤP ĐỔ (${s.collapseTimer.toFixed(1)}s)`;
+
+        if (s.collapseTimer <= 0) {
+          sound.playCollapse();
+          for (const blk of [...s.blocks]) {
+            if (blk.y === s.collapsedRows) this._removeBlock(blk);
+          }
+          s.collapsedRows++;
+          s.collapseTimer = s.def.collapseSec;
+          if (p.y < s.collapsedRows) {
+            this._triggerDeath("Tầng đáy đã sụp xuống vực thẳm!");
+          } else {
+            this._applyEdgeGravity3D();
+            this._recomputeAutoPath();
+          }
+        }
+      } else {
+        this.ui.collapseFill.style.width = "0%";
+        this.ui.collapseLabel.textContent = "🌙 TẦNG HƯỚNG DẪN — AN TOÀN";
+      }
+    }
+
+    // Animate 3D Goal Door swinging open on Victory!
+    if (this.goalDoor && this.goalDoor.userData.opening) {
+      const ud = this.goalDoor.userData;
+      ud.openAmount = Math.min(1, ud.openAmount + dt * 2.2);
+      const angle = ud.openAmount * 1.35;
+      ud.leftPivot.rotation.y = -angle;
+      ud.rightPivot.rotation.y = angle;
+    }
+
+    // Position 3D climber mesh with idle breathing + squash-and-stretch hop + knock-off tumble + follow camera
+    if (p) {
+      if (s.status === "dead") {
+        // Dramatic knock-off tumble down into the abyss!
+        s.fallVel -= 14 * dt;
+        p.vy += s.fallVel * dt;
+        p.vz += s.fallDirZ * 2.8 * dt;
+        const cPos = this._gridToWorld(p.vx, p.vy, p.vz);
+        this.climberMesh.position.set(cPos.x, cPos.y + 0.48, cPos.z);
+        this.climberMesh.rotation.x += dt * 7;
+        this.climberMesh.rotation.z += dt * 5;
+      } else {
+        this.climberMesh.rotation.x = 0;
+        this.climberMesh.rotation.z = 0;
+        const cPos = this._gridToWorld(p.vx, p.vy, p.vz);
+        const hopping = s.hopProgress < 1;
+        const idleBob = hopping ? 0 : Math.sin(s.time * 4.5) * 0.035;
+        const victoryHop = s.status === "won" ? Math.abs(Math.sin(s.time * 8)) * 0.22 : 0;
+
+        this.climberMesh.position.set(cPos.x, cPos.y + 0.48 + idleBob + victoryHop, cPos.z);
+        this.climberMesh.rotation.y = p.facingAngle;
+
+        // Subtle squash & stretch during hop arc
+        if (hopping) {
+          const stretch = 1 + Math.sin(s.hopProgress * Math.PI) * 0.16;
+          const squash = 1 / Math.sqrt(stretch);
+          this.climberMesh.scale.set(squash, stretch, squash);
+        } else {
+          this.climberMesh.scale.set(1, 1 + Math.sin(s.time * 4.5) * 0.03, 1);
+        }
+      }
+
+      s.camTargetY += (Math.max(1.5, (s.status === "dead" ? p.y : p.vy) + 1.2) - s.camTargetY) * Math.min(1, dt * 4);
+      const dist = 9.8;
+      this.camera.position.set(
+        Math.sin(s.camYaw) * dist,
+        s.camTargetY + 3.2,
+        Math.cos(s.camYaw) * dist + 1.2
+      );
+      this.camera.lookAt(0, s.camTargetY, 0.8);
+    }
+  }
+}
+
+new NightmareClimb3D();
