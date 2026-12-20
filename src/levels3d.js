@@ -285,9 +285,44 @@ function generateTallStage(globalIdx) {
   };
 }
 
+// Build a 4-Sided 360° Rubik Pillar Tower (Levels 15, 20, 25, 30, 35, 40, 45, 50)!
+// Footprint is a 7x7 3D space with a 3x3 core at x=2..4, z=2..4, surrounded by a 4-sided starting walkway at y=0.
+// Each row locks 2-3 faces with Obsidian (🔒) and leaves spiral faces movable so you MUST spin 360° around the Rubik tower!
+function generateRubikStage(globalIdx) {
+  const levelNum = globalIdx + 1;
+  const tier = Math.floor((levelNum - 11) / 10);
+  const sub = ((levelNum - 11) % 10) + 1;
+  const chNum = tier + 2;
+  const code = `${chNum}-${sub}`;
+  const rng = mulberry32(levelNum * 29989 + 551);
+
+  const height = 8 + Math.floor(((levelNum - 15) * 10) / 35); // 8 -> 18 rows tall 360° Rubik pillar!
+  const size = 7; // x = 0..6, z = 0..6; core sits at 2..4, pull-out rings at 1 & 5!
+
+  return {
+    index: globalIdx,
+    level: levelNum,
+    chapter: chNum,
+    code,
+    isRubik: true,
+    name: `🧊 RUBIK 360° #${Math.floor((levelNum - 10) / 5)}`,
+    maxMoves: Math.ceil(height * 1.9) + 6,
+    goldMoves: Math.ceil(height * 1.35) + 2,
+    tip: `🧊 THÁP RUBIK 360° (${height} tầng): Xoay camera ⟲/⟳ quanh cả 4 mặt để kéo bậc thang xoắn ốc lên Cánh Cửa đỉnh!`,
+    size,
+    height,
+    seed: levelNum * 29989 + 551,
+    rows: Array.from({ length: height }, () => "#".repeat(size)) // for HUD length display
+  };
+}
+
 export const STAGES_3D = [
   ...ORIGINAL_10.map((s, i) => ({ ...s, index: i, level: i + 1, chapter: 1 })),
-  ...Array.from({ length: 40 }, (_, k) => generateTallStage(10 + k))
+  ...Array.from({ length: 40 }, (_, k) => {
+    const levelNum = 11 + k;
+    if (levelNum % 5 === 0) return generateRubikStage(10 + k);
+    return generateTallStage(10 + k);
+  })
 ];
 
 const CHAR_TO_TYPE = {
@@ -305,6 +340,115 @@ const CHAR_TO_TYPE = {
 
 export function createStage3D(index) {
   const def = STAGES_3D[Math.max(0, Math.min(STAGES_3D.length - 1, index))];
+
+  // 4-SIDED 360° RUBIK PILLAR BUILDER
+  if (def.isRubik) {
+    const rng = mulberry32(def.seed);
+    const cols = def.size;
+    const maxDepth = def.size;
+    const height = def.height;
+
+    const grid = Array.from({ length: height }, () =>
+      Array.from({ length: cols }, () => Array(maxDepth).fill(null))
+    );
+    const blocks = [];
+    let nextId = 1;
+
+    const addBlk = (type, x, y, z, opts = {}) => {
+      if (grid[y][x][z]) return;
+      const blk = {
+        id: nextId++,
+        groupId: opts.groupId || null,
+        isLedge: !!opts.isLedge,
+        type,
+        x, y, z,
+        vx: x, vy: y, vz: z,
+        hasCoin: !!opts.hasCoin,
+        heavyTaps: 0,
+        trapTimer: 0,
+        trapArmed: false,
+        trapErupt: 0,
+        springBounce: 0,
+        bombTimer: 0,
+        shake: 0
+      };
+      grid[y][x][z] = blk;
+      blocks.push(blk);
+    };
+
+    // Row 0: 5x5 purple obsidian base ring (x=1..5, z=1..5) so climber can walk around ALL 4 faces!
+    for (let x = 1; x <= 5; x++) {
+      for (let z = 1; z <= 5; z++) {
+        addBlk("obsidian", x, 0, z, { isLedge: true });
+      }
+    }
+
+    // Core 3x3 pillar (x=2..4, z=2..4) for rows y = 1 .. height - 2
+    // Spiral active face rotates every 2 rows: Front (z=4) -> Right (x=4) -> Back (z=2) -> Left (x=2)!
+    for (let y = 1; y < height - 1; y++) {
+      const activeFace = Math.floor((y - 1) / 2) % 4; // 0=Front, 1=Right, 2=Back, 3=Left
+      const nextFace = (activeFace + 1) % 4;
+
+      for (let x = 2; x <= 4; x++) {
+        for (let z = 2; z <= 4; z++) {
+          // Interior center (3, y, 3) is solid obsidian core
+          if (x === 3 && z === 3) {
+            addBlk("obsidian", x, y, z);
+            continue;
+          }
+          // Determine if this perimeter block is on the active spiral face or transition corner
+          const onFront = z === 4;
+          const onRight = x === 4;
+          const onBack  = z === 2;
+          const onLeft  = x === 2;
+          const faces = [onFront, onRight, onBack, onLeft];
+
+          const isPlayable = faces[activeFace] || faces[nextFace];
+          if (!isPlayable) {
+            addBlk("obsidian", x, y, z);
+          } else {
+            let type = "normal";
+            const r = rng();
+            if (def.level >= 25 && r < 0.16) type = "heavy";
+            else if (def.level >= 30 && r < 0.28) type = "cracked";
+            else if (def.level >= 35 && r < 0.38) type = "trap";
+            else if (def.level >= 40 && r < 0.46) type = "ice";
+            // Occasional pre-extruded balcony on active face for sculpted 3D silhouette!
+            const hasCoin = y % 3 === 2 && x === 3 && (z === 4 || z === 2);
+            addBlk(type, x, y, z, { hasCoin });
+          }
+        }
+      }
+    }
+
+    // Summit row (y = height - 1): 3x3 obsidian crown with the 3D Golden Door right at center (3, height - 1, 3)!
+    for (let x = 2; x <= 4; x++) {
+      for (let z = 2; z <= 4; z++) {
+        addBlk(x === 3 && z === 3 ? "goal" : "obsidian", x, height - 1, z);
+      }
+    }
+
+    return {
+      index,
+      def,
+      isRubik: true,
+      cols,
+      height,
+      maxDepth,
+      grid,
+      blocks,
+      player: {
+        x: 3,
+        y: 0,
+        z: 5, // Starts on Front walkway facing the Front of the Rubik tower!
+        vx: 3,
+        vy: 0,
+        vz: 5,
+        facingAngle: Math.PI
+      }
+    };
+  }
+
   const height = def.rows.length;
   const cols = def.rows[0].length;
   const maxDepth = 4;

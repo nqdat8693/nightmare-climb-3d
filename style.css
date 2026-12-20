@@ -196,6 +196,29 @@ html, body {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
+.orbit-btn {
+  position: absolute;
+  bottom: 14px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  background: rgba(18, 6, 30, 0.72);
+  backdrop-filter: blur(4px);
+  color: #fef08a;
+  font-size: 22px;
+  font-weight: 900;
+  cursor: pointer;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.orbit-btn.left { left: 12px; }
+.orbit-btn.right { right: 12px; }
+.orbit-btn:active { transform: scale(0.92); }
+
 /* MINIMAL BOTTOM TIP BAR (NO D-PAD!) */
 .bottom-tip-bar {
   padding: 10px 14px max(12px, env(safe-area-inset-bottom));

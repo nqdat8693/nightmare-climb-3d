@@ -126,7 +126,9 @@ class NightmareClimb3D {
       btnCloseStages: document.getElementById("btn-close-stages"),
       btnUndo: document.getElementById("btn-undo"),
       btnRestart: document.getElementById("btn-restart"),
-      btnMute: document.getElementById("btn-mute")
+      btnMute: document.getElementById("btn-mute"),
+      btnRotLeft: document.getElementById("btn-rot-left"),
+      btnRotRight: document.getElementById("btn-rot-right")
     };
 
     this.prizes = JSON.parse(localStorage.getItem(STORAGE_PRIZES) || "{}");
@@ -172,6 +174,7 @@ class NightmareClimb3D {
       fallDirZ: 1,
       time: 0,
       camYaw: 0.36,
+      targetCamYaw: 0.36,
       camTargetY: 1.5,
       msgTimer: 0
     };
@@ -331,10 +334,11 @@ class NightmareClimb3D {
       const dx = e.clientX - this.pointer.x;
       const totalDx = e.clientX - this.pointer.startX;
       if (this.pointer.downBlockId === null) {
-        // Dragging on empty sky orbits the 3D camera gently
-        if (Math.abs(totalDx) > 10) {
+        // Dragging on empty sky orbits the 3D camera freely FULL 360°!
+        if (Math.abs(totalDx) > 8) {
           this.pointer.dragged = true;
-          this.state.camYaw = Math.max(-0.65, Math.min(0.85, this.state.camYaw - dx * 0.006));
+          this.state.targetCamYaw -= dx * 0.0085;
+          this.state.camYaw = this.state.targetCamYaw;
         }
       } else if (Math.abs(totalDx) >= 24) {
         this.pointer.dragged = true;
@@ -348,13 +352,22 @@ class NightmareClimb3D {
       if (this.state.status !== "playing") return;
       const totalDx = e.clientX - this.pointer.startX;
       if (this.pointer.downBlockId !== null && Math.abs(totalDx) >= 24) {
-        // Swipe Left/Right directly on a 3D block -> slide horizontally (X axis)!
+        // Swipe Left/Right directly on a 3D block -> slide horizontally relative to camera view!
         this._handleSlideSideways(this.pointer.downBlockId, totalDx > 0 ? 1 : -1);
       } else if (!this.pointer.dragged) {
-        // Clean Tap -> pull forward / push back (Z axis)
+        // Clean Tap -> pull outward along the tapped 3D face (works on all 4 sides of Rubik 360° towers!)
         this._handleTap3D(e.clientX, e.clientY);
       }
       this.pointer.downBlockId = null;
+    });
+
+    this.ui.btnRotLeft.addEventListener("click", () => {
+      sound.init();
+      this.state.targetCamYaw -= Math.PI / 2;
+    });
+    this.ui.btnRotRight.addEventListener("click", () => {
+      sound.init();
+      this.state.targetCamYaw += Math.PI / 2;
     });
 
     window.addEventListener("keydown", e => {
@@ -390,9 +403,12 @@ class NightmareClimb3D {
     const s = this.state;
     s.stageIdx = inst.index;
     s.def = inst.def;
+    s.isRubik = !!inst.isRubik;
     s.cols = inst.cols;
     s.height = inst.height;
     s.maxDepth = inst.maxDepth;
+    s.camYaw = 0.36;
+    s.targetCamYaw = 0.36;
     s.grid = inst.grid;
     s.blocks = inst.blocks;
     s.player = inst.player;
@@ -625,7 +641,8 @@ class NightmareClimb3D {
 
   _gridToWorld(gx, gy, gz) {
     const cx = (this.state.cols - 1) / 2;
-    return new THREE.Vector3(gx - cx, gy, gz);
+    const cz = this.state.isRubik ? (this.state.maxDepth - 1) / 2 : 0.8;
+    return new THREE.Vector3(gx - cx, gy, gz - cz);
   }
 
   _showMsg(text) {
@@ -670,7 +687,7 @@ class NightmareClimb3D {
     this._showMsg("↩️ Đã hoàn tác 1 bước!");
   }
 
-  _raycastBlockId(clientX, clientY) {
+  _raycastHit(clientX, clientY) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -678,7 +695,12 @@ class NightmareClimb3D {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects([...this.meshById.values()], false);
-    return hits.length ? hits[0].object.userData.blockId : null;
+    return hits.length ? hits[0] : null;
+  }
+
+  _raycastBlockId(clientX, clientY) {
+    const hit = this._raycastHit(clientX, clientY);
+    return hit ? hit.object.userData.blockId : null;
   }
 
   _getGroupBlocks(blk) {
@@ -699,8 +721,8 @@ class NightmareClimb3D {
     return true;
   }
 
-  // Unified rigid-body mover for single cubes AND linked 2-cell / 3-cell beams!
-  _moveBeam(blk, mode, dirX = 0) {
+  // Unified rigid-body mover for single cubes AND linked 2-cell / 3-cell beams (works in 360° on X or Z)!
+  _moveBeam(blk, mode, dirX = 0, dirZ = 0) {
     const s = this.state;
     const p = s.player;
     const group = this._getGroupBlocks(blk);
@@ -724,16 +746,24 @@ class NightmareClimb3D {
     let dx = 0;
     let dz = 0;
     if (mode === "side") {
-      if (!this._canGroupShift(group, dirX, 0)) {
+      if (!this._canGroupShift(group, dirX, dirZ)) {
         sound.playBlocked();
         this._showMsg("Bị chặn bên cạnh!");
         return;
       }
       dx = dirX;
+      dz = dirZ;
     } else {
-      if (this._canGroupShift(group, 0, 1)) dz = 1;
-      else if (this._canGroupShift(group, 0, -1)) dz = -1;
-      else {
+      // Pull outward along (dirX, dirZ) — defaults to (0, 1) on front-facing towers, or face normal on 360° Rubik towers!
+      const px = dirX || 0;
+      const pz = dirX ? 0 : (dirZ || 1);
+      if (this._canGroupShift(group, px, pz)) {
+        dx = px;
+        dz = pz;
+      } else if (this._canGroupShift(group, -px, -pz)) {
+        dx = -px;
+        dz = -pz;
+      } else {
         sound.playBlocked();
         this._showMsg(group.length > 1 ? "Thanh này đang bị kẹt!" : "Khối này đang bị kẹt!");
         return;
@@ -814,20 +844,44 @@ class NightmareClimb3D {
     this._checkOutOfMoves();
   }
 
-  // SWIPE LEFT/RIGHT DIRECTLY ON A 3D BLOCK -> SLIDE HORIZONTALLY (X AXIS)!
-  _handleSlideSideways(blockId, dirX) {
+  // SWIPE LEFT/RIGHT DIRECTLY ON A 3D BLOCK -> SLIDE HORIZONTALLY RELATIVE TO CAMERA YAW!
+  _handleSlideSideways(blockId, screenDir) {
     const blk = this.state.blocks.find(b => b.id === blockId);
     if (!blk) return;
-    this._moveBeam(blk, "side", dirX);
+    // Project camera's screen-right vector onto nearest grid axis (±X or ±Z)
+    const rx = Math.cos(this.state.camYaw) * screenDir;
+    const rz = -Math.sin(this.state.camYaw) * screenDir;
+    if (Math.abs(rx) >= Math.abs(rz)) {
+      this._moveBeam(blk, "side", rx >= 0 ? 1 : -1, 0);
+    } else {
+      this._moveBeam(blk, "side", 0, rz >= 0 ? 1 : -1);
+    }
   }
 
-  // TAP A 3D BLOCK TO PULL IT OUT INTO A STAIRCASE (Z AXIS)!
+  // TAP A 3D BLOCK TO PULL IT OUTWARD (SUPPORTS ALL 4 SIDES OF 360° RUBIK TOWERS!)
   _handleTap3D(clientX, clientY) {
-    const blockId = this._raycastBlockId(clientX, clientY);
-    if (blockId === null) return;
-    const blk = this.state.blocks.find(b => b.id === blockId);
+    const hit = this._raycastHit(clientX, clientY);
+    if (!hit) return;
+    const blk = this.state.blocks.find(b => b.id === hit.object.userData.blockId);
     if (!blk) return;
-    this._moveBeam(blk, "pull", 0);
+
+    if (this.state.isRubik) {
+      // Pull outward along the tapped horizontal face normal (or away from Rubik core center x=3, z=3)
+      const n = hit.face ? hit.face.normal : null;
+      let px = 0, pz = 0;
+      if (n && (Math.abs(n.x) > 0.5 || Math.abs(n.z) > 0.5)) {
+        px = Math.round(n.x);
+        pz = Math.round(n.z);
+      } else {
+        const dx = blk.x - 3;
+        const dz = blk.z - 3;
+        if (Math.abs(dx) >= Math.abs(dz)) px = dx >= 0 ? 1 : -1;
+        else pz = dz >= 0 ? 1 : -1;
+      }
+      this._moveBeam(blk, "pull", px, pz);
+    } else {
+      this._moveBeam(blk, "pull", 0, 1);
+    }
   }
 
   _blockAt(x, y, z) {
@@ -889,6 +943,28 @@ class NightmareClimb3D {
           }
           moved = true;
         }
+      }
+    }
+
+    // Never leave the climber floating in mid-air if their floor dropped or broke!
+    const p = s.player;
+    if (s.status === "playing" && p && s.hopProgress >= 1 && !this._blockAt(p.x, p.y, p.z)) {
+      let landY = -1;
+      for (let y = p.y - 1; y >= s.collapsedRows; y--) {
+        if (this._blockAt(p.x, y, p.z)) {
+          landY = y;
+          break;
+        }
+      }
+      if (landY >= 0) {
+        p.y = landY;
+        s.pathQueue = [];
+      } else {
+        s.fallVel = 0;
+        s.fallDirZ = 1;
+        s.pathQueue = [];
+        this._renderPathMarkers([]);
+        this._triggerDeath("Khối dưới chân nhân vật đã rơi mất!");
       }
     }
   }
@@ -1409,14 +1485,16 @@ class NightmareClimb3D {
         }
       }
 
+      // Smooth 360° camera orbit around the center of the tower!
+      s.camYaw += (s.targetCamYaw - s.camYaw) * Math.min(1, dt * 10);
       s.camTargetY += (Math.max(1.5, (s.status === "dead" ? p.y : p.vy) + 1.2) - s.camTargetY) * Math.min(1, dt * 4);
-      const dist = 9.8 + Math.max(0, s.cols - 5) * 1.4;
+      const dist = s.isRubik ? 10.6 : (9.8 + Math.max(0, s.cols - 5) * 1.4);
       this.camera.position.set(
         Math.sin(s.camYaw) * dist,
-        s.camTargetY + 3.2 + Math.max(0, s.cols - 5) * 0.4,
-        Math.cos(s.camYaw) * dist + 1.2
+        s.camTargetY + 3.4 + Math.max(0, s.cols - 5) * 0.3,
+        Math.cos(s.camYaw) * dist
       );
-      this.camera.lookAt(0, s.camTargetY, 0.8);
+      this.camera.lookAt(0, s.camTargetY, 0);
     }
   }
 }
