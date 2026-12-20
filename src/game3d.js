@@ -1,6 +1,6 @@
 // Nightmare Climb 3D — True 3D Three.js Tap-Only Catherine Mobile Game
 import * as THREE from "three";
-import { STAGES_3D, createStage3D } from "./levels3d.js";
+import { CHAPTERS, STAGES_3D, createStage3D } from "./levels3d.js";
 import { sound } from "./audio.js";
 
 const STORAGE_PRIZES = "nightmare_climb_3d_prizes_v1";
@@ -110,6 +110,7 @@ class NightmareClimb3D {
       tipBar: document.getElementById("tip-bar"),
       floatingMsg: document.getElementById("floating-msg"),
       modalStages: document.getElementById("modal-stages"),
+      chapterTabs: document.getElementById("chapter-tabs"),
       stageList: document.getElementById("stage-list"),
       modalResult: document.getElementById("modal-result"),
       resBadge: document.getElementById("res-badge"),
@@ -1134,24 +1135,42 @@ class NightmareClimb3D {
     }, 320);
   }
 
-  _openStagesModal() {
+  _openStagesModal(chapterId = null) {
+    const activeChapter = chapterId || this.state.def.chapter || 1;
+
+    // Render 5 chapter tabs (Lv 1-10, 11-20, 21-30, 31-40, 41-50)
+    this.ui.chapterTabs.innerHTML = "";
+    CHAPTERS.forEach(ch => {
+      const tab = document.createElement("button");
+      tab.className = "ch-tab" + (ch.id === activeChapter ? " active" : "");
+      tab.textContent = `${ch.range[0] + 1}–${ch.range[1] + 1}`;
+      tab.title = ch.name;
+      tab.addEventListener("click", () => this._openStagesModal(ch.id));
+      this.ui.chapterTabs.appendChild(tab);
+    });
+
+    const chObj = CHAPTERS.find(c => c.id === activeChapter) || CHAPTERS[0];
+    const [startIdx, endIdx] = chObj.range;
     const list = this.ui.stageList;
     list.innerHTML = "";
-    STAGES_3D.forEach((st, i) => {
+
+    for (let i = startIdx; i <= endIdx; i++) {
+      const st = STAGES_3D[i];
+      if (!st) continue;
       const btn = document.createElement("button");
       btn.className = "stage-item" + (i === this.state.stageIdx ? " active" : "");
       const pr = this.prizes[st.code];
       const badge = pr === "GOLD" ? "🏆" : pr === "SILVER" ? "🥈" : pr === "BRONZE" ? "🥉" : "—";
       btn.innerHTML = `
         <div>
-          <div class="si-title">Stage ${st.code}: ${st.name}</div>
-          <div class="si-sub">Giới hạn ${st.maxMoves} lượt • Gold ≤ ${st.goldMoves} lượt</div>
+          <div class="si-title">Lv ${st.level} (${st.code}): ${st.name}</div>
+          <div class="si-sub">${st.rows.length} tầng • Giới hạn ${st.maxMoves} lượt • Gold ≤ ${st.goldMoves}</div>
         </div>
         <div style="font-size:18px">${badge}</div>
       `;
       btn.addEventListener("click", () => this.loadStage(i));
       list.appendChild(btn);
-    });
+    }
     this.ui.modalStages.classList.remove("hidden");
   }
 
@@ -1383,10 +1402,10 @@ class NightmareClimb3D {
       }
 
       s.camTargetY += (Math.max(1.5, (s.status === "dead" ? p.y : p.vy) + 1.2) - s.camTargetY) * Math.min(1, dt * 4);
-      const dist = 9.8;
+      const dist = 9.8 + Math.max(0, s.cols - 5) * 1.4;
       this.camera.position.set(
         Math.sin(s.camYaw) * dist,
-        s.camTargetY + 3.2,
+        s.camTargetY + 3.2 + Math.max(0, s.cols - 5) * 0.4,
         Math.cos(s.camYaw) * dist + 1.2
       );
       this.camera.lookAt(0, s.camTargetY, 0.8);
