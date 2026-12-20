@@ -102,7 +102,7 @@ class NightmareClimb3D {
       stage: document.getElementById("hud-stage"),
       stageName: document.getElementById("hud-stage-name"),
       height: document.getElementById("hud-height"),
-      taps: document.getElementById("hud-taps"),
+      moves: document.getElementById("hud-moves"),
       score: document.getElementById("hud-score"),
       collapseWrap: document.getElementById("collapse-wrap"),
       collapseFill: document.getElementById("collapse-fill"),
@@ -177,7 +177,9 @@ class NightmareClimb3D {
 
     this.meshById = new Map();
     this.coinById = new Map();
-    this.goalDoor = null; // 3D Gothic Cathedral Door at the summit!
+    this.fxById = new Map(); // 3D animated attachments (spikes, spring coil, bomb core)
+    this.fxDebris = [];      // 3D animated debris shards & shockwaves
+    this.goalDoor = null;    // 3D Gothic Cathedral Door at the summit!
     this.pointer = { down: false, startX: 0, startY: 0, x: 0, y: 0, dragged: false, downBlockId: null };
 
     this.loadStage(0);
@@ -226,6 +228,9 @@ class NightmareClimb3D {
     this.towerGroup = new THREE.Group();
     this.scene.add(this.towerGroup);
 
+    this.fxGroup = new THREE.Group();
+    this.scene.add(this.fxGroup);
+
     this.pathGroup = new THREE.Group();
     this.scene.add(this.pathGroup);
 
@@ -234,6 +239,15 @@ class NightmareClimb3D {
 
     this.raycaster = new THREE.Raycaster();
     this.boxGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+    this.shardGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+    this.spikeGeo = new THREE.ConeGeometry(0.11, 0.52, 8);
+    this.spikeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.78, roughness: 0.2 });
+    this.springPadGeo = new THREE.BoxGeometry(0.76, 0.12, 0.76);
+    this.springCoilGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.22, 12);
+    this.springPadMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x15803d, roughness: 0.35 });
+    this.springCoilMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, metalness: 0.65, roughness: 0.3 });
+    this.bombCoreGeo = new THREE.SphereGeometry(0.24, 14, 14);
+    this.bombCoreMat = new THREE.MeshStandardMaterial({ color: 0xff4500, emissive: 0x991b1b, roughness: 0.3 });
     this.coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 16);
     this.coinMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, metalness: 0.7, roughness: 0.2 });
   }
@@ -383,7 +397,7 @@ class NightmareClimb3D {
     s.hopFrom = null;
     s.hopTo = null;
     s.collapsedRows = 0;
-    s.collapseTimer = inst.def.collapseSec;
+    s.collapseTimer = 0;
     s.taps = 0;
     s.score = 0;
     s.undoStack = [];
@@ -391,12 +405,13 @@ class NightmareClimb3D {
     s.fallVel = 0;
     s.camTargetY = 1.6;
 
+    this._clearDebris();
     this._rebuildMeshes();
 
     this.ui.stage.textContent = inst.def.code;
     this.ui.stageName.textContent = inst.def.name;
     this.ui.tipBar.textContent = inst.def.tip;
-    this.ui.collapseWrap.style.opacity = inst.def.collapseSec > 0 ? "1" : "0.38";
+    this.ui.collapseWrap.style.opacity = "1";
     this.ui.modalStages.classList.add("hidden");
     this.ui.modalResult.classList.add("hidden");
 
@@ -465,12 +480,92 @@ class NightmareClimb3D {
     return g;
   }
 
+  _clearDebris() {
+    while (this.fxGroup.children.length) {
+      this.fxGroup.remove(this.fxGroup.children[0]);
+    }
+    this.fxDebris = [];
+  }
+
+  _spawnDebris3D(gx, gy, gz, colorHex, count = 10, spread = 3.2) {
+    const origin = this._gridToWorld(gx, gy, gz);
+    const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55 });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(this.shardGeo, mat);
+      m.position.set(
+        origin.x + (Math.random() - 0.5) * 0.5,
+        origin.y + (Math.random() - 0.5) * 0.5,
+        origin.z + (Math.random() - 0.5) * 0.5
+      );
+      this.fxGroup.add(m);
+      this.fxDebris.push({
+        mesh: m,
+        kind: "shard",
+        vx: (Math.random() - 0.5) * spread,
+        vy: 1.8 + Math.random() * 2.8,
+        vz: (Math.random() - 0.5) * spread,
+        rx: (Math.random() - 0.5) * 10,
+        ry: (Math.random() - 0.5) * 10,
+        life: 0.85,
+        maxLife: 0.85
+      });
+    }
+  }
+
+  _spawnExplosionWave3D(gx, gy, gz) {
+    const origin = this._gridToWorld(gx, gy, gz);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.75, wireframe: false });
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 16), mat);
+    sphere.position.copy(origin);
+    this.fxGroup.add(sphere);
+    this.fxDebris.push({
+      mesh: sphere,
+      kind: "wave",
+      life: 0.45,
+      maxLife: 0.45
+    });
+    this._spawnDebris3D(gx, gy, gz, 0xf97316, 14, 5.5);
+  }
+
+  _buildBlockFxMesh(type) {
+    if (type === "trap") {
+      // 4 gleaming 3D metallic spikes that shoot straight up out of the top face!
+      const g = new THREE.Group();
+      const offsets = [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]];
+      for (const [ox, oz] of offsets) {
+        const cone = new THREE.Mesh(this.spikeGeo, this.spikeMat);
+        cone.position.set(ox, 0.24, oz);
+        g.add(cone);
+      }
+      return g;
+    }
+    if (type === "spring") {
+      // 3D coil + green top bounce plate that compresses & boings!
+      const g = new THREE.Group();
+      const coil = new THREE.Mesh(this.springCoilGeo, this.springCoilMat);
+      coil.position.y = 0.5;
+      const pad = new THREE.Mesh(this.springPadGeo, this.springPadMat);
+      pad.position.y = 0.58;
+      g.add(coil, pad);
+      g.userData = { coil, pad };
+      return g;
+    }
+    if (type === "bomb") {
+      // 3D glowing fuse core that swells & pulses red-orange!
+      const core = new THREE.Mesh(this.bombCoreGeo, this.bombCoreMat.clone());
+      core.position.y = 0.54;
+      return core;
+    }
+    return null;
+  }
+
   _rebuildMeshes() {
     while (this.towerGroup.children.length) {
       this.towerGroup.remove(this.towerGroup.children[0]);
     }
     this.meshById.clear();
     this.coinById.clear();
+    this.fxById.clear();
     this.goalDoor = null;
 
     for (const blk of this.state.blocks) {
@@ -483,6 +578,12 @@ class NightmareClimb3D {
       mesh.position.copy(pos);
       this.towerGroup.add(mesh);
       this.meshById.set(blk.id, mesh);
+
+      const fx = this._buildBlockFxMesh(blk.type);
+      if (fx) {
+        mesh.add(fx);
+        this.fxById.set(blk.id, fx);
+      }
 
       if (blk.type === "goal") {
         const door = this._buildGoalDoorMesh();
@@ -584,13 +685,23 @@ class NightmareClimb3D {
       return;
     }
 
+    if (s.taps >= s.def.maxMoves) {
+      sound.playBlocked();
+      this._showMsg("⚠️ Đã hết lượt đi!");
+      return;
+    }
+
     this._saveUndo();
 
     if (blk.type === "heavy" && blk.heavyTaps < 1) {
       blk.heavyTaps++;
       blk.shake = 0.28;
+      s.taps++;
       sound.playHeavyTug();
-      this._showMsg("🪨 Đá nặng: vuốt thêm 1 lần nữa!");
+      this._spawnDebris3D(blk.x, blk.y, blk.z, 0xfbbf24, 5, 2.2);
+      this._showMsg("🪨 Đá nặng (1/2): vuốt thêm 1 lần nữa!");
+      this._updateHud();
+      this._checkOutOfMoves();
       return;
     }
     blk.heavyTaps = 0;
@@ -606,6 +717,7 @@ class NightmareClimb3D {
     if (blk.type === "ice" && nx + dirX >= 0 && nx + dirX < s.cols && !s.grid[blk.y][nx + dirX][blk.z]) {
       nx += dirX;
       sound.playIce();
+      this._spawnDebris3D(nx, blk.y, blk.z, 0x7dd3fc, 6, 2.5);
     } else {
       sound.playPush();
     }
@@ -630,6 +742,7 @@ class NightmareClimb3D {
     this._applyEdgeGravity3D();
     this._recomputeAutoPath();
     this._updateHud();
+    this._checkOutOfMoves();
   }
 
   // TAP A 3D BLOCK TO PULL IT OUT INTO A STAIRCASE (Z AXIS)!
@@ -655,14 +768,24 @@ class NightmareClimb3D {
       return;
     }
 
+    if (s.taps >= s.def.maxMoves) {
+      sound.playBlocked();
+      this._showMsg("⚠️ Đã hết lượt đi!");
+      return;
+    }
+
     this._saveUndo();
 
-    // Heavy block requires 2 taps!
+    // Heavy block requires 2 taps (uses 1 move per tap)!
     if (blk.type === "heavy" && blk.heavyTaps < 1) {
       blk.heavyTaps++;
       blk.shake = 0.28;
+      s.taps++;
       sound.playHeavyTug();
-      this._showMsg("🪨 Đá nặng: chạm thêm 1 lần nữa!");
+      this._spawnDebris3D(blk.x, blk.y, blk.z, 0xfbbf24, 5, 2.2);
+      this._showMsg("🪨 Đá nặng (1/2): chạm thêm 1 lần nữa!");
+      this._updateHud();
+      this._checkOutOfMoves();
       return;
     }
     blk.heavyTaps = 0;
@@ -687,10 +810,10 @@ class NightmareClimb3D {
     s.grid[blk.y][blk.x][blk.z] = null;
     if (canPull) {
       let nz = blk.z + 1;
-      // Ice slides 2 steps forward if open!
       if (blk.type === "ice" && nz + 1 < s.maxDepth && !s.grid[blk.y][blk.x][nz + 1]) {
         nz++;
         sound.playIce();
+        this._spawnDebris3D(blk.x, blk.y, nz, 0x7dd3fc, 6, 2.5);
       } else {
         sound.playPush();
       }
@@ -720,6 +843,7 @@ class NightmareClimb3D {
     this._applyEdgeGravity3D();
     this._recomputeAutoPath();
     this._updateHud();
+    this._checkOutOfMoves();
   }
 
   _blockAt(x, y, z) {
@@ -898,9 +1022,10 @@ class NightmareClimb3D {
     const s = this.state;
     const p = s.player;
 
-    // Cracked block breaks when climber hops OFF it!
+    // Cracked block breaks into tumbling 3D stone shards when climber hops OFF it!
     if (prevBlk && prevBlk.type === "cracked") {
       sound.playCrack();
+      this._spawnDebris3D(prevBlk.x, prevBlk.y, prevBlk.z, 0x94a3b8, 10, 3.0);
       this._removeBlock(prevBlk);
       this._applyEdgeGravity3D();
     }
@@ -917,16 +1042,18 @@ class NightmareClimb3D {
       }
       s.score += 500;
       sound.playCoin();
+      this._spawnDebris3D(newBlk.x, newBlk.y + 0.6, newBlk.z, 0xfacc15, 8, 2.8);
       this._showMsg("💰 +500 ĐIỂM VÀNG!");
     }
 
-    // Spring sound
+    // Spring coil bounce animation!
     if (newBlk.type === "spring") {
+      newBlk.springBounce = 1.0;
       sound.playSpring();
       this._showMsg("🚀 LÒ XO BẬT NHẢY!");
     }
 
-    // Trap block arms
+    // Trap block arms with shaking spikes!
     if (newBlk.type === "trap" && !newBlk.trapArmed) {
       newBlk.trapArmed = true;
       newBlk.trapTimer = 1.25;
@@ -939,7 +1066,7 @@ class NightmareClimb3D {
       this._showMsg("💣 BOM ĐANG ĐẾM NGƯỢC!");
     }
 
-    // Reached Golden Bell Goal!
+    // Reached Golden Door Goal!
     if (newBlk.type === "goal") {
       this._triggerWin();
       return;
@@ -947,6 +1074,15 @@ class NightmareClimb3D {
 
     s.score += 100;
     this._updateHud();
+    this._checkOutOfMoves();
+  }
+
+  _checkOutOfMoves() {
+    const s = this.state;
+    if (s.status !== "playing") return;
+    if (s.taps >= s.def.maxMoves && s.pathQueue.length === 0 && s.hopProgress >= 1) {
+      this._triggerDeath(`Bạn đã dùng hết ${s.def.maxMoves} lượt đi trước khi tới Cánh Cửa!`);
+    }
   }
 
   _triggerWin() {
@@ -958,7 +1094,7 @@ class NightmareClimb3D {
       this.goalDoor.userData.opening = true;
     }
 
-    const prize = s.taps <= s.def.goldTaps ? "GOLD" : s.taps <= s.def.goldTaps + 5 ? "SILVER" : "BRONZE";
+    const prize = s.taps <= s.def.goldMoves ? "GOLD" : s.taps <= s.def.goldMoves + 2 ? "SILVER" : "BRONZE";
     const rank = { GOLD: 3, SILVER: 2, BRONZE: 1 };
     if (!this.prizes[s.def.code] || rank[prize] > rank[this.prizes[s.def.code]]) {
       this.prizes[s.def.code] = prize;
@@ -1009,7 +1145,7 @@ class NightmareClimb3D {
       btn.innerHTML = `
         <div>
           <div class="si-title">Stage ${st.code}: ${st.name}</div>
-          <div class="si-sub">${st.collapseSec > 0 ? `Sụp đáy mỗi ${st.collapseSec}s` : "Hướng dẫn 3D — Không sụp đáy"}</div>
+          <div class="si-sub">Giới hạn ${st.maxMoves} lượt • Gold ≤ ${st.goldMoves} lượt</div>
         </div>
         <div style="font-size:18px">${badge}</div>
       `;
@@ -1021,9 +1157,19 @@ class NightmareClimb3D {
 
   _updateHud() {
     const s = this.state;
+    const movesLeft = Math.max(0, s.def.maxMoves - s.taps);
     this.ui.height.textContent = `${s.player ? s.player.y : 0} / ${s.height - 1}`;
-    this.ui.taps.textContent = String(s.taps);
+    this.ui.moves.textContent = String(movesLeft);
     this.ui.score.textContent = String(s.score);
+
+    const pct = Math.max(0, Math.min(100, (movesLeft / s.def.maxMoves) * 100));
+    this.ui.collapseFill.style.width = `${pct}%`;
+    this.ui.collapseFill.style.background = movesLeft <= 2
+      ? "linear-gradient(90deg, #ef4444, #be123c)"
+      : movesLeft <= 4
+        ? "linear-gradient(90deg, #f59e0b, #ea580c)"
+        : "linear-gradient(90deg, #38ef7d, #0ea5e9)";
+    this.ui.collapseLabel.textContent = `🎯 CÒN ${movesLeft} / ${s.def.maxMoves} LƯỢT ĐI`;
   }
 
   _loop(ts) {
@@ -1044,26 +1190,77 @@ class NightmareClimb3D {
       if (s.msgTimer <= 0) this.ui.floatingMsg.classList.add("hidden");
     }
 
-    // Animate 3D blocks smoothly toward target grid positions
+    // Animate 3D blocks + special mechanic meshes (Spikes, Springs, Bombs!)
     for (const blk of s.blocks) {
       blk.vx += (blk.x - blk.vx) * Math.min(1, dt * 14);
       blk.vy += (blk.y - blk.vy) * Math.min(1, dt * 14);
       blk.vz += (blk.z - blk.vz) * Math.min(1, dt * 14);
       if (blk.shake > 0) blk.shake = Math.max(0, blk.shake - dt);
+      if (blk.trapErupt > 0) blk.trapErupt = Math.max(0, blk.trapErupt - dt * 1.4);
+      if (blk.springBounce > 0) blk.springBounce = Math.max(0, blk.springBounce - dt * 2.2);
 
       const mesh = this.meshById.get(blk.id);
       if (mesh) {
-        const isDanger = s.def.collapseSec > 0 && blk.y === s.collapsedRows && s.collapseTimer <= 2.5;
-        mesh.material = isDanger ? this.dangerMat : (this.materials[blk.type] || this.materials.normal);
-        const jitter = (isDanger || blk.shake > 0) ? Math.sin(s.time * 52 + blk.id) * 0.06 : 0;
+        const armedFlash = (blk.trapArmed && Math.floor(s.time * 14) % 2 === 0) ||
+                           (blk.bombTimer > 0 && Math.floor(s.time * (18 - blk.bombTimer * 6)) % 2 === 0);
+        mesh.material = armedFlash ? this.dangerMat : (this.materials[blk.type] || this.materials.normal);
+        const jitter = (blk.shake > 0 || blk.trapArmed || blk.bombTimer > 0) ? Math.sin(s.time * 52 + blk.id) * 0.05 : 0;
         const pos = this._gridToWorld(blk.vx, blk.vy, blk.vz);
         mesh.position.set(pos.x + jitter, pos.y, pos.z);
+
+        // Animate 3D mechanic attachments
+        const fx = this.fxById.get(blk.id);
+        if (fx) {
+          if (blk.type === "trap") {
+            // Spikes: idle peek -> shuddering armed -> SLAMMING UPWARD on erupt!
+            const targetY = blk.trapErupt > 0
+              ? 0.24 + Math.sin(Math.min(1, blk.trapErupt * 2.5) * Math.PI * 0.5) * 0.44
+              : blk.trapArmed
+                ? 0.34 + Math.sin(s.time * 40) * 0.05
+                : 0.24;
+            fx.position.y = targetY - 0.24;
+          } else if (blk.type === "spring" && fx.userData) {
+            const b = blk.springBounce;
+            const osc = b > 0 ? Math.sin((1 - b) * Math.PI * 3.5) * b * 0.24 : 0;
+            fx.userData.coil.scale.y = 1 + osc * 2.2;
+            fx.userData.pad.position.y = 0.58 + osc;
+          } else if (blk.type === "bomb") {
+            const pulse = blk.bombTimer > 0
+              ? 1 + Math.sin(s.time * (26 - blk.bombTimer * 10)) * 0.28 + (1.6 - blk.bombTimer) * 0.25
+              : 1 + Math.sin(s.time * 3 + blk.id) * 0.06;
+            fx.scale.setScalar(pulse);
+          }
+        }
 
         const coin = this.coinById.get(blk.id);
         if (coin) {
           coin.position.set(pos.x, pos.y + 0.92 + Math.sin(s.time * 4 + blk.id) * 0.08, pos.z);
           coin.rotation.z = s.time * 2.5;
         }
+      }
+    }
+
+    // Update 3D debris shards & explosion shockwaves
+    for (let i = this.fxDebris.length - 1; i >= 0; i--) {
+      const d = this.fxDebris[i];
+      d.life -= dt;
+      if (d.life <= 0) {
+        this.fxGroup.remove(d.mesh);
+        this.fxDebris.splice(i, 1);
+        continue;
+      }
+      if (d.kind === "shard") {
+        d.vy -= 12 * dt;
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        d.mesh.rotation.x += d.rx * dt;
+        d.mesh.rotation.y += d.ry * dt;
+        d.mesh.scale.setScalar(Math.max(0.05, d.life / d.maxLife));
+      } else if (d.kind === "wave") {
+        const prog = 1 - d.life / d.maxLife;
+        d.mesh.scale.setScalar(1 + prog * 4.5);
+        d.mesh.material.opacity = (1 - prog) * 0.72;
       }
     }
 
@@ -1100,14 +1297,18 @@ class NightmareClimb3D {
         }
       }
 
-      // Active traps & bombs
+      // Active traps (with erupting 3D spikes!) & bombs (with 3D shockwave + debris!)
       for (const blk of [...s.blocks]) {
         if (blk.trapArmed) {
           blk.trapTimer -= dt;
           if (blk.trapTimer <= 0) {
             blk.trapArmed = false;
+            blk.trapErupt = 1.0; // Triggers 3D spike slam-up animation!
+            sound.playCrack();
             if (p.x === blk.x && p.y === blk.y && p.z === blk.z) {
-              this._triggerDeath("Nhân vật bị gai nhọn đâm trúng!");
+              s.fallVel = 2.2;
+              s.fallDirZ = 1;
+              this._triggerDeath("4 mũi gai 3D bật lên đâm trúng nhân vật!");
               return;
             }
           }
@@ -1117,13 +1318,17 @@ class NightmareClimb3D {
           if (blk.bombTimer <= 0) {
             sound.playBomb();
             const bx = blk.x, by = blk.y, bz = blk.z;
+            this._spawnExplosionWave3D(bx, by, bz);
             for (const other of [...s.blocks]) {
               const d = Math.abs(other.x - bx) + Math.abs(other.y - by) + Math.abs(other.z - bz);
               if (d <= 1 && other.type !== "obsidian" && other.type !== "goal") {
+                this._spawnDebris3D(other.x, other.y, other.z, 0x94a3b8, 6, 3.5);
                 this._removeBlock(other);
               }
             }
             if (Math.abs(p.x - bx) + Math.abs(p.y - by) + Math.abs(p.z - bz) <= 1) {
+              s.fallVel = 3.0;
+              s.fallDirZ = 1;
               this._triggerDeath("Khối bom phát nổ ngay dưới chân!");
               return;
             }
@@ -1133,33 +1338,7 @@ class NightmareClimb3D {
         }
       }
 
-      // Nightmare Collapse Timer
-      if (s.def.collapseSec > 0 && s.collapsedRows < s.height - 2) {
-        s.collapseTimer -= dt;
-        const pct = Math.max(0, Math.min(100, (1 - s.collapseTimer / s.def.collapseSec) * 100));
-        this.ui.collapseFill.style.width = `${pct}%`;
-        this.ui.collapseLabel.textContent = s.collapseTimer <= 2.5
-          ? `⚠️ TẦNG ĐÁY SẮP SỤP! (${s.collapseTimer.toFixed(1)}s)`
-          : `⚠️ ĐÁY THÁP SỤP ĐỔ (${s.collapseTimer.toFixed(1)}s)`;
-
-        if (s.collapseTimer <= 0) {
-          sound.playCollapse();
-          for (const blk of [...s.blocks]) {
-            if (blk.y === s.collapsedRows) this._removeBlock(blk);
-          }
-          s.collapsedRows++;
-          s.collapseTimer = s.def.collapseSec;
-          if (p.y < s.collapsedRows) {
-            this._triggerDeath("Tầng đáy đã sụp xuống vực thẳm!");
-          } else {
-            this._applyEdgeGravity3D();
-            this._recomputeAutoPath();
-          }
-        }
-      } else {
-        this.ui.collapseFill.style.width = "0%";
-        this.ui.collapseLabel.textContent = "🌙 TẦNG HƯỚNG DẪN — AN TOÀN";
-      }
+      // Move Limit mode: no real-time bottom-row collapse; player thinks at their own pace!
     }
 
     // Animate 3D Goal Door swinging open on Victory!

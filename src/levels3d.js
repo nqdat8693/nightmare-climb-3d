@@ -1,16 +1,12 @@
-// 10 handcrafted 3D Catherine sheer-wall tower levels for Tap-Only + Auto-Pathfinding gameplay!
-//
-// Each tower starts as a sheer vertical 3D cliff (z = 0) with a starting front ledge at (y = 0, z = 1).
-// Because upper rows cover lower rows at z = 0, you MUST tap blocks to pull them out (z = 1, 2, 3)
-// into a real 3D staircase so the auto-pathfinding climber can ascend to the Golden Bell (G)!
+// 10 handcrafted 3D Catherine sheer-wall tower levels with Move Limits (Turn-Based Puzzle!)
 
 export const STAGES_3D = [
   {
     code: "1-1",
     name: "Bậc Thang Đầu Tiên",
-    collapseSec: 0,
-    goldTaps: 5,
-    tip: "👆 CHẠM vào các khối đá từ dưới lên để kéo thành bậc thang 3D — nhân vật tự tìm đường lên Chuông Vàng 🔔!",
+    maxMoves: 8,
+    goldMoves: 4,
+    tip: "👆 CHẠM để kéo ra trước, VUỐT NGANG để trượt trái/phải — đưa nhân vật tới Cánh Cửa trong giới hạn lượt!",
     startX: 2,
     rows: [
       "XXGXX",
@@ -23,9 +19,9 @@ export const STAGES_3D = [
   {
     code: "1-2",
     name: "Đường Zic-Zắc 3D",
-    collapseSec: 13,
-    goldTaps: 6,
-    tip: "👆 Kéo bậc thang chéo sang phải lên Chuông Vàng trước khi tầng đáy sụp đổ!",
+    maxMoves: 8,
+    goldMoves: 4,
+    tip: "🎯 Giới hạn 8 lượt: dựng cầu thang chéo sang phải lên Cánh Cửa Đỉnh Tháp!",
     startX: 0,
     rows: [
       "XXXXG",
@@ -38,9 +34,9 @@ export const STAGES_3D = [
   {
     code: "1-3",
     name: "Khối Đá Nặng",
-    collapseSec: 12,
-    goldTaps: 7,
-    tip: "🪨 Khối ĐÁ NẶNG (2x) cần chạm 2 lần mới trượt — khéo léo né hoặc kéo đúng chỗ!",
+    maxMoves: 9,
+    goldMoves: 5,
+    tip: "🪨 Khối ĐÁ NẶNG (2x) tốn 2 lượt chạm mới trượt — tính toán đường tiết kiệm lượt nhất!",
     startX: 2,
     rows: [
       "XXGXX",
@@ -53,9 +49,9 @@ export const STAGES_3D = [
   {
     code: "1-4",
     name: "Đá Nứt Mong Manh",
-    collapseSec: 11,
-    goldTaps: 7,
-    tip: "⚡ Khối ĐÁ NỨT vỡ ngay khi nhân vật nhảy qua — kéo sẵn đường leo liên tục!",
+    maxMoves: 8,
+    goldMoves: 4,
+    tip: "⚡ Khối ĐÁ NỨT vỡ vụn ngay khi nhân vật nhảy rời khỏi nó — đừng để cụt đường!",
     startX: 1,
     rows: [
       "XXXGX",
@@ -68,9 +64,9 @@ export const STAGES_3D = [
   {
     code: "1-5",
     name: "Khối Băng Trượt Dài",
-    collapseSec: 11,
-    goldTaps: 6,
-    tip: "❄️ Khối BĂNG chạm 1 lần trượt vọt 2 nấc — tận dụng để dựng cầu thang cực nhanh!",
+    maxMoves: 8,
+    goldMoves: 4,
+    tip: "❄️ Khối BĂNG chỉ tốn 1 lượt nhưng trượt vọt 2 nấc — tận dụng để tiết kiệm lượt!",
     startX: 2,
     rows: [
       "GXXXX",
@@ -83,8 +79,8 @@ export const STAGES_3D = [
   {
     code: "1-6",
     name: "Trụ Hắc Diện Thạch",
-    collapseSec: 10.5,
-    goldTaps: 8,
+    maxMoves: 8,
+    goldMoves: 4,
     tip: "🔒 Trụ HẮC DIỆN (🔒) không thể kéo — hãy xây cầu thang vòng sang 2 bên trụ!",
     startX: 0,
     rows: [
@@ -98,9 +94,9 @@ export const STAGES_3D = [
   {
     code: "1-7",
     name: "Lò Xo Bật Nhảy",
-    collapseSec: 10,
-    goldTaps: 6,
-    tip: "🚀 Kéo khối LÒ XO (▲) ra để nhân vật bật vọt qua tường Hắc Diện lên cao 2 tầng!",
+    maxMoves: 8,
+    goldMoves: 4,
+    tip: "🚀 Kéo LÒ XO (▲) và bậc đáp lệch 1 cột ở tầng 4 để bật vọt qua hàng khóa tím!",
     startX: 2,
     rows: [
       "XXGXX",
@@ -114,9 +110,9 @@ export const STAGES_3D = [
   {
     code: "1-8",
     name: "Bẫy Gai Ác Mộng",
-    collapseSec: 9.5,
-    goldTaps: 9,
-    tip: "🗡️ Bẫy Gai (đỏ) bật gai sau 1.25s — kéo bậc trên trước khi nhân vật bước vào bẫy!",
+    maxMoves: 9,
+    goldMoves: 5,
+    tip: "🗡️ Bẫy Gai phóng 4 mũi gai 3D sau khi giẫm lên — kéo sẵn bậc thoát trước khi nhân vật bước vào!",
     startX: 0,
     rows: [
       "XXXXG",
@@ -130,9 +126,9 @@ export const STAGES_3D = [
   {
     code: "1-9",
     name: "Tháp Bom Hẹn Giờ",
-    collapseSec: 9,
-    goldTaps: 9,
-    tip: "💣 Tránh chạm nhầm khối BOM làm sập cầu thang của chính bạn!",
+    maxMoves: 9,
+    goldMoves: 5,
+    tip: "💣 Khối BOM phồng rực rồi nổ tung phá hủy các khối thường xung quanh!",
     startX: 2,
     rows: [
       "XXGXX",
@@ -146,9 +142,9 @@ export const STAGES_3D = [
   {
     code: "1-10",
     name: "Đỉnh Tháp Ác Mộng 3D",
-    collapseSec: 8.5,
-    goldTaps: 10,
-    tip: "👑 TẦNG CUỐI (1-10): Vượt tường Hắc Diện bằng Lò Xo, Đá Nặng, Băng & Bẫy Gai lên Chuông Vàng!",
+    maxMoves: 11,
+    goldMoves: 6,
+    tip: "👑 TẦNG CUỐI (1-10): Vượt Lò Xo, Đá Nặng, Băng & Bẫy Gai trong tối đa 11 lượt!",
     startX: 0,
     rows: [
       "XXGXX",
@@ -179,7 +175,7 @@ export function createStage3D(index) {
   const def = STAGES_3D[Math.max(0, Math.min(STAGES_3D.length - 1, index))];
   const height = def.rows.length;
   const cols = def.rows[0].length;
-  const maxDepth = 4; // z = 0, 1, 2, 3
+  const maxDepth = 4;
 
   const grid = Array.from({ length: height }, () =>
     Array.from({ length: cols }, () => Array(maxDepth).fill(null))
@@ -205,13 +201,14 @@ export function createStage3D(index) {
         heavyTaps: 0,
         trapTimer: 0,
         trapArmed: false,
+        trapErupt: 0,
+        springBounce: 0,
         bombTimer: 0,
         shake: 0
       };
       grid[y][x][z] = blk;
       blocks.push(blk);
 
-      // Front starting ledge at y = 0, z = 1
       if (y === 0) {
         const ledge = {
           id: nextId++,
@@ -223,6 +220,8 @@ export function createStage3D(index) {
           heavyTaps: 0,
           trapTimer: 0,
           trapArmed: false,
+          trapErupt: 0,
+          springBounce: 0,
           bombTimer: 0,
           shake: 0
         };
