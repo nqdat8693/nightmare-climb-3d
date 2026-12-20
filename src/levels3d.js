@@ -200,14 +200,73 @@ function generateTallStage(globalIdx) {
   ];
 
   const tips = [
-    `🪨 Lv ${levelNum} (${height} tầng): Tháp cao hơn hẳn — tránh kéo Đá Nặng thừa để giữ lượt!`,
-    `❄️ Lv ${levelNum} (${height} tầng): Kết hợp trượt Băng 2 nấc & vòng qua tường Hắc Diện 🔒!`,
-    `🗡️ Lv ${levelNum} (${height} tầng): Nhiều tầng khóa + Bẫy Gai & Bom — kéo sẵn bậc thoát trước!`,
-    `👑 BABEL Lv ${levelNum} (${height} tầng): Độ khó Catherine: Full Body — tính toán từng lượt một!`
+    `🔗 Lv ${levelNum} (${height} tầng): Thanh liền khối 2 ô & kiến trúc 3D lồi lõm — kéo 1 ô là cả thanh trượt theo!`,
+    `🔗 Lv ${levelNum} (${height} tầng): Thanh dài 2–3 ô + Khối Băng & Hắc Diện 🔒 — coi chừng thanh dài chắn đầu nhân vật!`,
+    `🔗 Lv ${levelNum} (${height} tầng): Thanh ngang 3 ô + Lò Xo, Bẫy Gai & Bom — tính trước vị trí từng thanh!`,
+    `👑 BABEL Lv ${levelNum} (${height} tầng): Thanh liền khối 2–3 ô đan xen chuẩn Catherine: Full Body!`
   ];
 
-  // Calibrated Catherine: Full Body Move Limits (verified 50/50 solvable!)
-  const maxMoves = Math.ceil(height * 1.38) + 6;
+  // Sculpted 3D depth map (z = 0 or z = 1 initial protrusions) & Linked Beam groups (2-cell & 3-cell bars!)
+  const depthGrid = Array.from({ length: height }, () => Array(cols).fill(0));
+  const groupGrid = Array.from({ length: height }, () => Array(cols).fill(0));
+  let nextGroup = 1;
+
+  for (let y = 1; y < height - 1; y++) {
+    if (springVaultRows.has(y)) continue;
+
+    // 1. Sculpted 3D depth: some blocks start already protruding at z = 1 (not a flat wall!)
+    if (y >= 2 && y <= height - 3) {
+      const protrudeCount = 1 + (rng() < 0.55 ? 1 : 0);
+      for (let k = 0; k < protrudeCount; k++) {
+        const px = Math.floor(rng() * cols);
+        if (grid[y][px] !== "X" && grid[y][px] !== "G" && !(y === 1 && px === startX)) {
+          depthGrid[y][px] = 1;
+        }
+      }
+    }
+
+    // 2. Weld adjacent movable blocks into 2-cell or 3-cell Linked Beams (Catherine: Full Body Remix!)
+    let x = 0;
+    while (x < cols - 1) {
+      const ch = grid[y][x];
+      const movable = ch !== "X" && ch !== "G" && ch !== "." && ch !== "S";
+      if (movable && rng() < (tier === 0 ? 0.42 : 0.52)) {
+        // Choose beam length: 2 cells in Lv 11-20, 2 or 3 cells in Lv 21-50!
+        const wantLen = (tier >= 1 && rng() < 0.45 && x + 2 < cols) ? 3 : 2;
+        let len = 1;
+        for (let dx = 1; dx < wantLen; dx++) {
+          const nch = grid[y][x + dx];
+          if (nch !== "X" && nch !== "G" && nch !== "." && nch !== "S") {
+            len++;
+          } else {
+            break;
+          }
+        }
+        if (len >= 2) {
+          const gid = nextGroup++;
+          const beamZ = depthGrid[y][x];
+          for (let dx = 0; dx < len; dx++) {
+            groupGrid[y][x + dx] = gid;
+            depthGrid[y][x + dx] = beamZ; // Entire linked beam shares initial depth!
+          }
+          x += len + 1; // Leave at least 1 gap between beams on same row
+          continue;
+        }
+      }
+      x++;
+    }
+  }
+
+  // Convert bottom-up depth & group grids to top-to-bottom arrays matching `rows`
+  const depths = [];
+  const groups = [];
+  for (let y = height - 1; y >= 0; y--) {
+    depths.push(depthGrid[y]);
+    groups.push(groupGrid[y]);
+  }
+
+  // Calibrated Catherine: Full Body Move Limits
+  const maxMoves = Math.ceil(height * 1.45) + 7;
   const goldMoves = Math.ceil(height * 1.05) + 2;
 
   return {
@@ -220,7 +279,9 @@ function generateTallStage(globalIdx) {
     goldMoves,
     tip: tips[tier],
     startX,
-    rows
+    rows,
+    depths,
+    groups
   };
 }
 
@@ -258,13 +319,17 @@ export function createStage3D(index) {
   for (let topIdx = 0; topIdx < height; topIdx++) {
     const y = height - 1 - topIdx;
     const rowStr = def.rows[topIdx];
+    const rowDepths = def.depths ? def.depths[topIdx] : null;
+    const rowGroups = def.groups ? def.groups[topIdx] : null;
     for (let x = 0; x < cols; x++) {
       const ch = rowStr[x] || ".";
       if (ch === ".") continue;
       const type = CHAR_TO_TYPE[ch] || "normal";
-      const z = 0;
+      const z = rowDepths ? rowDepths[x] : 0;
+      const groupId = rowGroups && rowGroups[x] > 0 ? rowGroups[x] : null;
       const blk = {
         id: nextId++,
+        groupId,
         type,
         x, y, z,
         vx: x, vy: y, vz: z,
@@ -283,6 +348,7 @@ export function createStage3D(index) {
       if (y === 0) {
         const ledge = {
           id: nextId++,
+          groupId: null,
           type: "obsidian",
           isLedge: true,
           x, y: 0, z: 1,

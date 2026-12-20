@@ -179,6 +179,7 @@ class NightmareClimb3D {
     this.meshById = new Map();
     this.coinById = new Map();
     this.fxById = new Map(); // 3D animated attachments (spikes, spring coil, bomb core)
+    this.weldLinks = [];     // 3D golden-cyan connector bars welding 2-cell & 3-cell beams!
     this.fxDebris = [];      // 3D animated debris shards & shockwaves
     this.goalDoor = null;    // 3D Gothic Cathedral Door at the summit!
     this.pointer = { down: false, startX: 0, startY: 0, x: 0, y: 0, dragged: false, downBlockId: null };
@@ -249,6 +250,8 @@ class NightmareClimb3D {
     this.springCoilMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, metalness: 0.65, roughness: 0.3 });
     this.bombCoreGeo = new THREE.SphereGeometry(0.24, 14, 14);
     this.bombCoreMat = new THREE.MeshStandardMaterial({ color: 0xff4500, emissive: 0x991b1b, roughness: 0.3 });
+    this.weldGeo = new THREE.BoxGeometry(0.42, 0.24, 1.04);
+    this.weldMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, metalness: 0.75, roughness: 0.22 });
     this.coinGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 16);
     this.coinMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, metalness: 0.7, roughness: 0.2 });
   }
@@ -567,6 +570,7 @@ class NightmareClimb3D {
     this.meshById.clear();
     this.coinById.clear();
     this.fxById.clear();
+    this.weldLinks = [];
     this.goalDoor = null;
 
     for (const blk of this.state.blocks) {
@@ -599,6 +603,22 @@ class NightmareClimb3D {
         coin.position.set(pos.x, pos.y + 0.9, pos.z);
         this.towerGroup.add(coin);
         this.coinById.set(blk.id, coin);
+      }
+    }
+
+    // Build visible 3D glowing connector bars welding every linked 2-cell / 3-cell beam!
+    for (const blk of this.state.blocks) {
+      if (!blk.groupId) continue;
+      const right = this.state.blocks.find(
+        o => o.groupId === blk.groupId && o.y === blk.y && o.z === blk.z && o.x === blk.x + 1
+      );
+      if (right) {
+        const bar = new THREE.Mesh(this.weldGeo, this.weldMat);
+        const p1 = this._gridToWorld(blk.vx, blk.vy, blk.vz);
+        const p2 = this._gridToWorld(right.vx, right.vy, right.vz);
+        bar.position.set((p1.x + p2.x) / 2, p1.y, p1.z);
+        this.towerGroup.add(bar);
+        this.weldLinks.push({ a: blk, b: right, mesh: bar });
       }
     }
   }
@@ -661,83 +681,131 @@ class NightmareClimb3D {
     return hits.length ? hits[0].object.userData.blockId : null;
   }
 
-  // SWIPE LEFT/RIGHT DIRECTLY ON A 3D BLOCK -> SLIDE HORIZONTALLY (X AXIS)!
-  _handleSlideSideways(blockId, dirX) {
-    const blk = this.state.blocks.find(b => b.id === blockId);
-    if (!blk) return;
+  _getGroupBlocks(blk) {
+    if (!blk.groupId) return [blk];
+    return this.state.blocks.filter(b => b.groupId === blk.groupId);
+  }
+
+  _canGroupShift(group, dx, dz) {
+    const s = this.state;
+    const idSet = new Set(group.map(b => b.id));
+    for (const b of group) {
+      const nx = b.x + dx;
+      const nz = b.z + dz;
+      if (nx < 0 || nx >= s.cols || nz < 0 || nz >= s.maxDepth) return false;
+      const occ = s.grid[b.y][nx][nz];
+      if (occ && !idSet.has(occ.id)) return false;
+    }
+    return true;
+  }
+
+  // Unified rigid-body mover for single cubes AND linked 2-cell / 3-cell beams!
+  _moveBeam(blk, mode, dirX = 0) {
     const s = this.state;
     const p = s.player;
+    const group = this._getGroupBlocks(blk);
 
-    if (blk.type === "obsidian" || blk.type === "goal") {
+    if (group.some(b => b.type === "obsidian" || b.type === "goal")) {
       sound.playBlocked();
       this._showMsg(blk.type === "goal" ? "🚪 Cánh cửa cố định!" : "🔒 Khối Hắc Diện cố định!");
       return;
     }
-    if (blk.x === p.x && blk.y === p.y && blk.z === p.z) {
+    if (group.some(b => b.x === p.x && b.y === p.y && b.z === p.z)) {
       sound.playBlocked();
-      this._showMsg("🐑 Nhân vật đang đứng trên khối này!");
+      this._showMsg(group.length > 1 ? "🐑 Nhân vật đang đứng trên thanh này!" : "🐑 Nhân vật đang đứng trên khối này!");
       return;
     }
-
-    const nx1 = blk.x + dirX;
-    if (nx1 < 0 || nx1 >= s.cols || s.grid[blk.y][nx1][blk.z]) {
-      sound.playBlocked();
-      this._showMsg("Bị chặn bên cạnh!");
-      return;
-    }
-
     if (s.taps >= s.def.maxMoves) {
       sound.playBlocked();
       this._showMsg("⚠️ Đã hết lượt đi!");
       return;
     }
 
+    let dx = 0;
+    let dz = 0;
+    if (mode === "side") {
+      if (!this._canGroupShift(group, dirX, 0)) {
+        sound.playBlocked();
+        this._showMsg("Bị chặn bên cạnh!");
+        return;
+      }
+      dx = dirX;
+    } else {
+      if (this._canGroupShift(group, 0, 1)) dz = 1;
+      else if (this._canGroupShift(group, 0, -1)) dz = -1;
+      else {
+        sound.playBlocked();
+        this._showMsg(group.length > 1 ? "Thanh này đang bị kẹt!" : "Khối này đang bị kẹt!");
+        return;
+      }
+    }
+
     this._saveUndo();
 
-    if (blk.type === "heavy" && blk.heavyTaps < 1) {
-      blk.heavyTaps++;
-      blk.shake = 0.28;
+    // If any block in the beam is Heavy and not yet loosened, takes 1 rattle move first
+    const heavyBlock = group.find(b => b.type === "heavy" && b.heavyTaps < 1);
+    if (heavyBlock) {
+      for (const b of group) {
+        if (b.type === "heavy") b.heavyTaps++;
+        b.shake = 0.28;
+      }
       s.taps++;
       sound.playHeavyTug();
       this._spawnDebris3D(blk.x, blk.y, blk.z, 0xfbbf24, 5, 2.2);
-      this._showMsg("🪨 Đá nặng (1/2): vuốt thêm 1 lần nữa!");
+      this._showMsg("🪨 Thanh có Đá Nặng (1/2): chạm thêm 1 lần nữa!");
       this._updateHud();
       this._checkOutOfMoves();
       return;
     }
-    blk.heavyTaps = 0;
+    for (const b of group) b.heavyTaps = 0;
 
-    if (blk.type === "bomb" && blk.bombTimer <= 0) {
-      blk.bombTimer = 1.6;
-      this._showMsg("💣 Bom kích hoạt (1.6s)!");
+    // Arm any Bomb block in the beam
+    for (const b of group) {
+      if (b.type === "bomb" && b.bombTimer <= 0) {
+        b.bombTimer = 1.6;
+        this._showMsg("💣 Bom kích hoạt (1.6s)!");
+      }
     }
 
-    const oldX = blk.x;
-    s.grid[blk.y][blk.x][blk.z] = null;
-    let nx = nx1;
-    if (blk.type === "ice" && nx + dirX >= 0 && nx + dirX < s.cols && !s.grid[blk.y][nx + dirX][blk.z]) {
-      nx += dirX;
+    // Ice slides 2 steps if the entire beam is Ice or single Ice block and 2nd step is open!
+    let steps = 1;
+    const isIcy = group.every(b => b.type === "ice");
+    if (isIcy && (mode === "side" || dz === 1) && this._canGroupShift(group, dx * 2, dz * 2)) {
+      steps = 2;
       sound.playIce();
-      this._spawnDebris3D(nx, blk.y, blk.z, 0x7dd3fc, 6, 2.5);
+      this._spawnDebris3D(blk.x + dx * 2, blk.y, blk.z + dz * 2, 0x7dd3fc, 6, 2.5);
     } else {
       sound.playPush();
     }
-    blk.x = nx;
-    s.grid[blk.y][blk.x][blk.z] = blk;
-    s.taps++;
-    s.score += 20;
 
-    // Knock climber off if standing in the swept horizontal path!
-    const minX = Math.min(oldX, blk.x);
-    const maxX = Math.max(oldX, blk.x);
-    if (blk.y === p.y + 1 && blk.z === p.z && p.x >= minX && p.x <= maxX) {
-      s.fallVel = 1.5;
-      s.fallDirZ = 1;
-      s.pathQueue = [];
-      this._renderPathMarkers([]);
-      this._triggerDeath("Nhân vật bị khối đá trượt ngang hất rơi xuống vực!");
-      this._updateHud();
-      return;
+    const oldPositions = group.map(b => ({ b, x: b.x, y: b.y, z: b.z }));
+    for (const b of group) s.grid[b.y][b.x][b.z] = null;
+    for (const b of group) {
+      b.x += dx * steps;
+      b.z += dz * steps;
+      s.grid[b.y][b.x][b.z] = b;
+    }
+
+    s.taps++;
+    s.score += 20 * group.length;
+    if (group.length > 1) {
+      this._showMsg(`🔗 Trượt thanh liền khối ${group.length} ô!`);
+    }
+
+    // Knock-off check: if ANY segment of the beam swept into climber's body cell (p.x, p.y + 1, p.z)!
+    for (const op of oldPositions) {
+      const b = op.b;
+      const minX = Math.min(op.x, b.x), maxX = Math.max(op.x, b.x);
+      const minZ = Math.min(op.z, b.z), maxZ = Math.max(op.z, b.z);
+      if (b.y === p.y + 1 && p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ) {
+        s.fallVel = 1.5;
+        s.fallDirZ = dz !== 0 ? dz : 1;
+        s.pathQueue = [];
+        this._renderPathMarkers([]);
+        this._triggerDeath("Nhân vật bị thanh khối đẩy rơi xuống vực!");
+        this._updateHud();
+        return;
+      }
     }
 
     this._applyEdgeGravity3D();
@@ -746,105 +814,20 @@ class NightmareClimb3D {
     this._checkOutOfMoves();
   }
 
+  // SWIPE LEFT/RIGHT DIRECTLY ON A 3D BLOCK -> SLIDE HORIZONTALLY (X AXIS)!
+  _handleSlideSideways(blockId, dirX) {
+    const blk = this.state.blocks.find(b => b.id === blockId);
+    if (!blk) return;
+    this._moveBeam(blk, "side", dirX);
+  }
+
   // TAP A 3D BLOCK TO PULL IT OUT INTO A STAIRCASE (Z AXIS)!
   _handleTap3D(clientX, clientY) {
     const blockId = this._raycastBlockId(clientX, clientY);
     if (blockId === null) return;
     const blk = this.state.blocks.find(b => b.id === blockId);
     if (!blk) return;
-
-    const s = this.state;
-    const p = s.player;
-
-    if (blk.type === "obsidian" || blk.type === "goal") {
-      sound.playBlocked();
-      this._showMsg(blk.type === "goal" ? "🚪 Kéo bậc thang để nhân vật bước qua Cánh Cửa Đỉnh Tháp!" : "🔒 Khối Hắc Diện cố định!");
-      return;
-    }
-
-    // Prevent pulling the block the climber is standing on
-    if (blk.x === p.x && blk.y === p.y && blk.z === p.z) {
-      sound.playBlocked();
-      this._showMsg("🐑 Nhân vật đang đứng trên khối này!");
-      return;
-    }
-
-    if (s.taps >= s.def.maxMoves) {
-      sound.playBlocked();
-      this._showMsg("⚠️ Đã hết lượt đi!");
-      return;
-    }
-
-    this._saveUndo();
-
-    // Heavy block requires 2 taps (uses 1 move per tap)!
-    if (blk.type === "heavy" && blk.heavyTaps < 1) {
-      blk.heavyTaps++;
-      blk.shake = 0.28;
-      s.taps++;
-      sound.playHeavyTug();
-      this._spawnDebris3D(blk.x, blk.y, blk.z, 0xfbbf24, 5, 2.2);
-      this._showMsg("🪨 Đá nặng (1/2): chạm thêm 1 lần nữa!");
-      this._updateHud();
-      this._checkOutOfMoves();
-      return;
-    }
-    blk.heavyTaps = 0;
-
-    // Bomb block arms when tapped too!
-    if (blk.type === "bomb" && blk.bombTimer <= 0) {
-      blk.bombTimer = 1.6;
-      this._showMsg("💣 Bom kích hoạt (1.6s)!");
-    }
-
-    // Pull forward (z + 1) if open, else push back (z - 1) if open
-    const canPull = blk.z + 1 < s.maxDepth && !s.grid[blk.y][blk.x][blk.z + 1];
-    const canPush = blk.z - 1 >= 0 && !s.grid[blk.y][blk.x][blk.z - 1];
-
-    if (!canPull && !canPush) {
-      sound.playBlocked();
-      this._showMsg("Khối này đang bị kẹt!");
-      return;
-    }
-
-    const oldZ = blk.z;
-    s.grid[blk.y][blk.x][blk.z] = null;
-    if (canPull) {
-      let nz = blk.z + 1;
-      if (blk.type === "ice" && nz + 1 < s.maxDepth && !s.grid[blk.y][blk.x][nz + 1]) {
-        nz++;
-        sound.playIce();
-        this._spawnDebris3D(blk.x, blk.y, nz, 0x7dd3fc, 6, 2.5);
-      } else {
-        sound.playPush();
-      }
-      blk.z = nz;
-    } else {
-      blk.z = blk.z - 1;
-      sound.playPush();
-    }
-
-    s.grid[blk.y][blk.x][blk.z] = blk;
-    s.taps++;
-    s.score += 20;
-
-    // Check if the sliding block hit or swept through the climber's body space (p.x, p.y + 1, p.z)!
-    const minZ = Math.min(oldZ, blk.z);
-    const maxZ = Math.max(oldZ, blk.z);
-    if (blk.x === p.x && blk.y === p.y + 1 && p.z >= minZ && p.z <= maxZ) {
-      s.fallVel = 1.5;
-      s.fallDirZ = canPull ? 1 : -1;
-      s.pathQueue = [];
-      this._renderPathMarkers([]);
-      this._triggerDeath("Nhân vật đứng chắn trước khối đá và bị đẩy rơi xuống vực!");
-      this._updateHud();
-      return;
-    }
-
-    this._applyEdgeGravity3D();
-    this._recomputeAutoPath();
-    this._updateHud();
-    this._checkOutOfMoves();
+    this._moveBeam(blk, "pull", 0);
   }
 
   _blockAt(x, y, z) {
@@ -860,17 +843,16 @@ class NightmareClimb3D {
     return !this._blockAt(x, y + 1, z);
   }
 
-  // Catherine's TRUE 3D Edge-Contact Rule:
-  // A block stays suspended if it shares a FACE (dist=1) OR an EDGE (dist=2 along 2 axes)
-  // with any other block — e.g. pulling (x,y,0) -> (x,y,1) still shares an edge with (x±1,y,0) and (x,y±1,0)!
-  _hasEdgeSupport3D(b) {
+  // Catherine's TRUE 3D Edge-Contact Rule (supports both single cubes & linked 2-3 cell beams!):
+  _hasEdgeSupport3D(b, ignoreIds = null) {
     const { x, y, z } = b;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dz = -1; dz <= 1; dz++) {
           const manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
-          if (manhattan === 0 || manhattan > 2) continue; // 1 = shared face, 2 = shared 3D edge
-          if (this._blockAt(x + dx, y + dy, z + dz)) return true;
+          if (manhattan === 0 || manhattan > 2) continue;
+          const nb = this._blockAt(x + dx, y + dy, z + dz);
+          if (nb && (!ignoreIds || !ignoreIds.has(nb.id))) return true;
         }
       }
     }
@@ -884,18 +866,26 @@ class NightmareClimb3D {
     while (moved && guard < 10) {
       moved = false;
       guard++;
+      const processedGroups = new Set();
       for (const b of s.blocks) {
         if (b.y <= s.collapsedRows || b.type === "obsidian" || b.type === "goal") continue;
-        if (!this._hasEdgeSupport3D(b)) {
-          s.grid[b.y][b.x][b.z] = null;
-          b.y--;
-          if (b.y >= s.collapsedRows) s.grid[b.y][b.x][b.z] = b;
-          if (s.status === "playing" && s.player && b.x === s.player.x && b.y === s.player.y + 1 && b.z === s.player.z) {
-            s.fallVel = 0;
-            s.fallDirZ = 1;
-            s.pathQueue = [];
-            this._renderPathMarkers([]);
-            this._triggerDeath("Nhân vật bị khối đá rơi đè xuống vực!");
+        if (b.groupId && processedGroups.has(b.groupId)) continue;
+        const group = this._getGroupBlocks(b);
+        if (b.groupId) processedGroups.add(b.groupId);
+        const idSet = new Set(group.map(g => g.id));
+        const supported = group.some(g => g.y <= s.collapsedRows || this._hasEdgeSupport3D(g, idSet));
+        if (!supported) {
+          for (const g of group) s.grid[g.y][g.x][g.z] = null;
+          for (const g of group) {
+            g.y--;
+            if (g.y >= s.collapsedRows) s.grid[g.y][g.x][g.z] = g;
+            if (s.status === "playing" && s.player && g.x === s.player.x && g.y === s.player.y + 1 && g.z === s.player.z) {
+              s.fallVel = 0;
+              s.fallDirZ = 1;
+              s.pathQueue = [];
+              this._renderPathMarkers([]);
+              this._triggerDeath("Nhân vật bị khối đá rơi đè xuống vực!");
+            }
           }
           moved = true;
         }
@@ -1017,6 +1007,14 @@ class NightmareClimb3D {
       this.towerGroup.remove(coin);
       this.coinById.delete(blk.id);
     }
+    // Remove any 3D weld connectors attached to this shattered/exploded block
+    this.weldLinks = this.weldLinks.filter(w => {
+      if (w.a.id === blk.id || w.b.id === blk.id) {
+        this.towerGroup.remove(w.mesh);
+        return false;
+      }
+      return true;
+    });
   }
 
   _onStepArrive(prevBlk, newBlk) {
@@ -1259,6 +1257,13 @@ class NightmareClimb3D {
       }
     }
 
+    // Keep 3D weld connector bars smoothly synced with their linked 2-cell / 3-cell beams!
+    for (const w of this.weldLinks) {
+      const p1 = this._gridToWorld(w.a.vx, w.a.vy, w.a.vz);
+      const p2 = this._gridToWorld(w.b.vx, w.b.vy, w.b.vz);
+      w.mesh.position.set((p1.x + p2.x) / 2, (p1.y + p2.y) / 2, (p1.z + p2.z) / 2);
+    }
+
     // Update 3D debris shards & explosion shockwaves
     for (let i = this.fxDebris.length - 1; i >= 0; i--) {
       const d = this.fxDebris[i];
@@ -1357,7 +1362,10 @@ class NightmareClimb3D {
         }
       }
 
-      // Move Limit mode: no real-time bottom-row collapse; player thinks at their own pace!
+      // Guaranteed Out-of-Moves check: once moves reach 0 and climber finishes hopping without winning -> Lose!
+      if (s.taps >= s.def.maxMoves && s.pathQueue.length === 0 && s.hopProgress >= 1) {
+        this._checkOutOfMoves();
+      }
     }
 
     // Animate 3D Goal Door swinging open on Victory!
